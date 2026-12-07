@@ -15,7 +15,7 @@
       for(const r of records) {
         const el=r.target.nodeType===1?r.target:r.target.parentElement;
         if(!el||el===host||el.closest?.('[data-app-action-sidebar-scroll],button,svg,[role="menu"]'))continue;
-        if(r.type==='attributes'&&r.attributeName==='class'&&!el.matches?.(SHELL_SELECTOR+','+BODY_SELECTOR+','+USER_SELECTOR))continue;
+        if(r.type==='attributes'&&r.attributeName==='class'&&!el.matches?.(SHELL_SELECTOR+','+BODY_SELECTOR+','+USER_SELECTOR+','+ANSWER_SELECTOR+','+HEADING_SELECTOR)&&!el.querySelector?.(ANSWER_SELECTOR))continue;
         contentTracker.touch(el,observed);changed=true;
         if((r.type==='characterData'||r.type==='childList')&&el.closest?.(BODY_SELECTOR+','+USER_SELECTOR))geometry.invalidate('message content');
       }
@@ -30,7 +30,10 @@
           attributeFilter:['data-turn','data-role','data-turn-key','data-user-message-bubble','data-message-author-role',
             'data-testid','class','data-is-streaming','data-message-status','data-talvt-turn-state','data-response-body','data-chatgpt-search-message-ids',
             'data-chatgpt-copy-code','data-code-block','data-markdown-copy','data-code-language','data-language','data-lang',
-            'data-chatgpt-mermaid-preview','data-code-block-preview-pane','data-code-block-source','data-mermaid-source','data-diagram-source','data-mermaid-render-status','data-client-defined-widget']});
+            'data-chatgpt-mermaid-preview','data-code-block-preview-pane','data-code-block-source','data-mermaid-source','data-diagram-source','data-mermaid-render-status','data-client-defined-widget',
+            'data-final-response','data-chatgpt-assistant-response','data-content-search-unit-key','data-chatgpt-search-unit-key',
+            'data-message-id','data-message-uuid','data-chatgpt-selection-message-id','data-dil-message-id','data-dil-source-message-id',
+            'data-message-channel','data-channel','data-markdown-text-style','data-d-component','data-d-tabular-nums','hidden','aria-hidden','inert']});
         resize.observe(next);
       }
       geometry.invalidate('timeline replaced');return true;

@@ -2,13 +2,16 @@
     return [...new Set([turn?.key, turn?.id, ...(turn?.ids || [])].filter(Boolean))];
   }
   function metadataSnapshot(turn) {
-    return {...turn, catalogKey:turn.catalogKey || turn.key, node:null,
+    return {...turn, catalogKey:turn.catalogKey || turn.key, node:null,answerDOMObserved:false,
       answers:(turn.answers || []).map(a=>({...a, node:null,
         headings:(a.headings || []).map(h=>({...h,node:null}))}))};
   }
   function combineTurnDetails(a, b) {
-    const answers=(a.answers || []).slice();
-    for (const answer of b.answers || []) {
+    // A known DOM reply inventory replaces earlier API/cache guesses. Empty
+    // inventories are meaningful and must not revive discarded reply shells.
+    const inventory=b.answerInventory?b:a.answerInventory?a:null;
+    const answers=(inventory?.answers||a.answers||[]).slice();
+    for (const answer of inventory?[]:(b.answers||[])) {
       const i=answers.findIndex(old=>sameAnswer(old,answer));
       if(i<0) answers.push(answer);
       else if(answer.source==='dom' || !(answers[i].headings || []).length) answers[i]=answer;
@@ -24,7 +27,7 @@
       catalogKey:a.catalogKey || b.catalogKey,
       ids:[...new Set([...turnIds(a),...turnIds(b)])],
       role:preferred.role, label:preferred.label || a.label || b.label,
-      time:a.time ?? b.time, node:b.node || a.node || null, answers,
+      time:a.time ?? b.time, node:b.node || a.node || null, answers,answerInventory:!!inventory,
       spatialOrder:observed.spatialOrder, spatialSeenAt:observed.spatialSeenAt,
       spatialDirection:observed.spatialDirection, spatialSpan:observed.spatialSpan,
       fallbackOrdinal:Number.isFinite(b.fallbackOrdinal)?b.fallbackOrdinal:a.fallbackOrdinal};

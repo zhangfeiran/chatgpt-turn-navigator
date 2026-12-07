@@ -55,9 +55,9 @@
     if(memo?.revision===exportContentRevision)return memo.text;
     const snapshot=exportFindSnapshot(turn),parts=[],used=new Set();
     const messages=turnIds(turn).map(id=>exportAPI.get(id)).filter(Boolean);
-    for(const m of messages)if(m.markdown){parts.push(m.markdown);used.add(m.id);}
+    for(const m of messages)if(m.markdown&&(m.role!=='assistant'||answerInInventory(turn,m.id))){parts.push(m.markdown);used.add(m.id);}
     if(snapshot?.question?.markdown&&!messages.some(m=>m.role==='user'))parts.push(snapshot.question.markdown);
-    for(const a of snapshot?.answers||[])if(!a.ids.some(id=>used.has(id)))parts.push(a.markdown);
+    for(const a of snapshot?.answers||[])if(!a.ids.some(id=>used.has(id))&&(answerInInventory(turn,a.id)||a.ids.some(id=>answerInInventory(turn,id))))parts.push(a.markdown);
     const text=parts.join('\n\n');searchBodyMemo.set(turn.key,{revision:exportContentRevision,text});
     return text;
   }

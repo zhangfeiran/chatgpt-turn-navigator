@@ -224,6 +224,8 @@
       const body=children();
       if(/^h[1-6]$/.test(tag) || node.getAttribute('role')==='heading') {
         const level=/^h[1-6]$/.test(tag)?+tag[1]:clamp(+node.getAttribute('aria-level')||2,1,6);
+        // Grid/flow metrics are content, not structural Markdown headings.
+        if(typeof isLayoutHeading==='function' && isLayoutHeading(node))return '\n\n**'+body.trim()+'**\n\n';
         return '\n\n'+'#'.repeat(level)+' '+body.trim()+'\n\n';
       }
       if(tag==='blockquote') return '\n\n'+body.trim().split('\n').map(l=>'> '+l).join('\n')+'\n\n';
@@ -352,12 +354,13 @@
       (turns.at(-1)===turn && !!document.querySelector('[data-testid="stop-button"],[data-testid="composer-stop-button"]'));
     const answers=(turn.answers||[]).filter(a=>a.node?.isConnected).map(a=>({
       ...exportSnapshotNode(a.node,'assistant'),id:a.key,ids:exportUnique([a.key,...a.ids]),role:'assistant',
-      unfinished:turnStreaming||!!a.node.closest(streamingSelector)
+      unfinished:turnStreaming||!!a.provisional||!!a.node.closest(streamingSelector)
     })).filter(a=>a.markdown);
-    const snapshot={key:turn.key,ids:turnIds(turn),question,answers:answers.length?answers:prior?.answers||[]};
-    // The final streaming flag can change with no new body text. Treat that
-    // transition as a revision so the local archive rechecks completed turns.
-    if(prior && snapshot.answers.some(a=>prior.answers?.find(b=>b.id===a.id)?.unfinished!==a.unfinished))
+    const retained=(prior?.answers||[]).filter(a=>answerInInventory(turn,a.id)||(a.ids||[]).some(id=>answerInInventory(turn,id)));
+    const selected=turn.answerDOMObserved?answers:answers.length?answers:retained;
+    const snapshot={key:turn.key,ids:turnIds(turn),question,answers:selected};
+    // Removed/replaced answers and streaming completion are revisions too.
+    if(prior && (prior.answers.length!==selected.length||selected.some((a,i)=>prior.answers[i]?.id!==a.id||prior.answers[i]?.unfinished!==a.unfinished)))
       exportContentRevision++;
     exportDOM.set(turn.key,snapshot);
   }
@@ -412,7 +415,7 @@
   function exportTurnBody(turn,number,answerSelection=null,wholeConversation=false) {
     const snapshot=exportFindSnapshot(turn),ids=turnIds(turn),missing=[],notes=[];
     const api=ids.map(id=>exportAPI.get(id)).filter(Boolean);
-    const apiAnswers=api.filter(m=>m.role==='assistant' && m.markdown?.trim());
+    const apiAnswers=api.filter(m=>m.role==='assistant' && m.markdown?.trim()&&answerInInventory(turn,m.id));
     const question=api.find(m=>m.role==='user')||snapshot?.question||null;
     const answers=[],used=new Set();
     const add=m=>{if(m?.markdown?.trim() && !used.has(m.id)) {answers.push(m);used.add(m.id);}};
@@ -431,14 +434,20 @@
       }
       const dom=snapshot?.answers.find(a=>a.ids.some(id=>oids.includes(id)));
       if(dom) matchedDOM.add(dom);
+      if(turn.answerInventory&&fromAPI.length>1&&dom) {
+        // Multiple aliases of one observed answer are not separate replies.
+        const exact=fromAPI.find(m=>m.id===outline.key);
+        fromAPI=exact?[exact]:[];
+      }
       if(fromAPI.length) {
         for(const m of fromAPI) add(m.unfinished&&dom?{...dom,id:m.id,unfinished:true}:m);
       } else if(dom) add(dom);
       else {missing.push('回答正文未取得');add({id:'missing:'+outline.key,markdown:'> [本回答正文未取得。请加载该回答后重试。]',source:'missing'});}
     }
     if(!answerSelection) {
-      apiAnswers.forEach(add);
-      for(const a of snapshot?.answers||[]) if(!matchedDOM.has(a) && !a.ids.some(id=>used.has(id))) add(a);
+      if(!turn.answerInventory)apiAnswers.forEach(add);
+      for(const a of snapshot?.answers||[]) if(!matchedDOM.has(a) && !a.ids.some(id=>used.has(id)) &&
+        (answerInInventory(turn,a.id)||a.ids.some(id=>answerInInventory(turn,id)))) add(a);
     }
     if(!answers.length) missing.push('回答尚未生成或正文未取得');
     if(turn.role==='user' && !question?.markdown?.trim() && !answerSelection) missing.push('提问正文未取得');

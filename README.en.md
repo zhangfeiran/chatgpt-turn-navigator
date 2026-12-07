@@ -25,6 +25,10 @@ Disabled by default. Requires a desktop Chromium browser supporting the File Sys
 
 When history is unconfirmed, the collapsed navigator rail follows actual transcript scroll progress, including single-mounted-turn conversations; confirmed multi-turn histories retain turn-based navigation. The export button stays icon-only in all states, and diagnostics use the generated build version.
 
+## v2.0.3 answer and heading filtering
+
+Grid/flow layout headings and metrics no longer count as document sections; Markdown retains their text as non-heading emphasis. Nonempty explicitly marked final responses take precedence over transient siblings. Empty/hidden/analysis wrappers and duplicate copies of the same message ID are excluded. The last observed answer inventory survives virtualization and governs export, cached search and local archive selection, preventing old API/cache fragments from returning. Older unmarked pages retain distinct meaningful replies; no blanket last-reply rule or deletion of existing local files.
+
 ## Features
 
 - Navigate conversation turns, including scheduled assistant-only replies.

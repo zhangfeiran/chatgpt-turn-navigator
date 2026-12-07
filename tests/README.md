@@ -33,3 +33,7 @@ Run `node tests/test_local_archive.mjs` (Node.js 20+; no dependencies). Uses sim
 ## Timestamp naming and compact rail regressions
 
 Run `node tests/test_local_archive.mjs` and `node tests/test_rail_footer.mjs`. The former also checks real versus first-archive timestamps, late history and compatibility with existing numbered files; the latter exercises incomplete/confirmed histories, physical scroll bounds, reverse scrolling and busy/idle export icon state. These are simulated logic tests, not a live ChatGPT browser test.
+
+## Reply and heading regressions
+
+Run `node tests/test_answer_inventory.mjs` for dependency-free reconciliation/export checks. Run `python tests/test_answer_filter.py` for offline Chromium streaming transitions, grid metric filtering, and real multi-reply preservation. All committed fixtures are synthetic; private saved pages are excluded.

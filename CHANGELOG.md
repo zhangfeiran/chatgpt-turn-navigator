@@ -115,3 +115,10 @@
 - Format new local archive filenames in fixed UTC+08:00 using the Windows-safe `+0800` suffix; use `+08:00` in archived message timestamps.
 - Preserve existing numbered and UTC filenames by stable message ID. No automatic renames or duplicate copies.
 - Keep original timestamp instants and explicitly label first-archive-time fallbacks.
+
+## v2.0.3 — Filter layout headings and transient replies
+
+- Exclude DIL grid/flow headings and metric titles from the TOC; keep metric text as non-heading emphasis in Markdown.
+- Recognize nonempty final response markers, prefer actual body message IDs, and filter empty, hidden, analysis and duplicate reply shells while keeping distinct meaningful replies.
+- Preserve the latest observed answer inventory across unmounts; apply it to export snapshots, history fallback, cached-body search and local archive selection. Never restore explicitly discarded temporary replies from stale metadata.
+- Observe final-response and identity attribute transitions and skip empty API assistant replies. Existing local files are not deleted.

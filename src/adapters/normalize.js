@@ -65,6 +65,8 @@
       if(seen.has(id))continue;seen.add(id);
       try{rememberExportAPI(item,id,role);}catch{}
       const text=labelOf(item)||(exportAPI.get(id)?.markdown||'').replace(/\s+/g,' ').trim().slice(0,CONFIG.maxPromptLength);
+      // Empty API assistant shells have no visible answer to index.
+      if(role==='assistant'&&!text&&!exportAPI.get(id)?.markdown?.trim())continue;
       const time=apiTimestamp(item),r=relation(item);
       if(role==='user') {
         const t={id,key:id,ids:[id],role,label:text||'提问（附件或无文本）',node:null,source:'api',time,

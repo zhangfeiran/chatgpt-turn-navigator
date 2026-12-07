@@ -1,5 +1,5 @@
   const OUTLINE_KEY = 'chatgpt-turn-nav-outline-v17:';
-  const ANSWER_SELECTOR = '[data-response-body], [data-chatgpt-search-unit-key$=":assistant"], [data-content-search-unit-key$=":assistant"], [data-message-author-role="assistant"], [data-role="assistant"], [data-message-author="assistant"]';
+  const ANSWER_SELECTOR = '[data-final-response], [data-chatgpt-assistant-response], [data-response-body], [data-chatgpt-search-unit-key$=":assistant"], [data-content-search-unit-key$=":assistant"], [data-message-author-role="assistant"], [data-role="assistant"], [data-message-author="assistant"]';
   const BODY_SELECTOR = '[data-markdown-text-style="assistant-message"], .markdown, .prose, [class*="MarkdownRoot-"]';
   const HEADING_SELECTOR = 'h1,h2,h3,h4,h5,h6,[role="heading"][aria-level]';
   const OUTLINE_EXCLUDE = 'pre,code,blockquote,table,button,nav,aside,[role="dialog"],[role="menu"],[hidden],[aria-hidden="true"],.sr-only,[data-d-component="box"],[data-d-component="card"],[data-d-component="table"]';
@@ -63,19 +63,6 @@
   function outermost(nodes) {
     return nodes.filter((node,i)=>!nodes.some((other,j)=>j!==i && other.contains(node)));
   }
-  function answerIds(node) {
-    const ids = new Set();
-    const add = el => {
-      for (const attr of ['data-chatgpt-search-message-ids','data-message-id','data-message-uuid',
-        'data-chatgpt-selection-message-id','data-response-body','data-dil-message-id','data-dil-source-message-id']) {
-        for (const id of (el.getAttribute(attr)||'').split(/\s+/)) if(id) ids.add(id);
-      }
-    };
-    add(node);
-    for (const el of node.querySelectorAll('[data-message-id],[data-message-uuid],[data-chatgpt-search-message-ids],'+
-      '[data-chatgpt-selection-message-id],[data-response-body],[data-dil-message-id],[data-dil-source-message-id]')) add(el);
-    return [...ids];
-  }
   function headingText(node) {
     const copy = node.cloneNode(true);
     copy.querySelectorAll('button,.sr-only,[aria-hidden="true"],[data-testid*="citation"],'+
@@ -94,43 +81,120 @@
       return result;
     });
   }
-  function getDOMAnswers(turn) {
-    const node = turn.node;
-    if (!node?.isConnected) return [];
+  const ANSWER_FINAL_SELECTOR='[data-final-response]:not([data-final-response="false"])';
+  const ANSWER_IGNORE='[hidden],[aria-hidden="true"],[inert],.sr-only,[data-markdown-copy="exclude"],'+
+    '[data-message-channel="analysis"],[data-channel="analysis"],[data-message-channel="commentary"],[data-channel="commentary"],'+
+    '[data-message-author-role="tool"],[data-role="tool"],[data-message-author-role="system"]';
+  const ANSWER_CHROME=ANSWER_IGNORE+',button,nav,aside,script,style,template,[role="toolbar"],[role="menu"],h1[data-conversation-role],h2[data-conversation-role],h3[data-conversation-role],h4[data-conversation-role],h5[data-conversation-role],h6[data-conversation-role]';
+  const LAYOUT_HEADING_SELECTOR='[data-d-component="grid"],[data-d-component="grid-item"],[data-d-component="flow"],[data-d-component="flow-item"]';
+  function isLayoutHeading(node) {
+    // DIL metric/card-grid titles use semantic H1/H2 for typography, not document sections.
+    return !!node.closest(LAYOUT_HEADING_SELECTOR) || node.matches('[data-d-component="title"][data-d-tabular-nums="true"]');
+  }
+  function answerNodeExcluded(node) {
+    if(node.closest(USER_SELECTOR)||node.closest(ANSWER_IGNORE))return true;
+    for(let p=node;p;p=p.parentElement) {
+      if(p.style?.display==='none'||p.style?.visibility==='hidden')return true;
+      if(p.classList.contains('hidden')&&getComputedStyle(p).display==='none')return true;
+      if(p.matches(SHELL_SELECTOR))break;
+    }
+    return false;
+  }
+  function answerBodyRoots(root) {
+    const bodies=outermost([...(root.matches(BODY_SELECTOR)?[root]:[]),...root.querySelectorAll(BODY_SELECTOR)]);
+    if(bodies.length)return bodies.filter(n=>!answerNodeExcluded(n));
+    const responses=outermost([...(root.matches('[data-response-body]')?[root]:[]),...root.querySelectorAll('[data-response-body]')]);
+    return (responses.length?responses:[root]).filter(n=>!answerNodeExcluded(n));
+  }
+  function answerHasPayload(root) {
+    const rich='img,video,audio,canvas,iframe,math,[data-math-source]:not([data-math-source=""]),'+
+      '[data-chatgpt-copy-code]:not([data-chatgpt-copy-code=""]),[data-chatgpt-mermaid-preview],'+
+      '[data-markdown-copy="code-block"],[data-d-component="svg"],[data-d-component="chart"],svg[aria-label]';
+    for(const body of answerBodyRoots(root)) {
+      if(body.matches(ANSWER_CHROME))continue;
+      if(body.matches(rich))return true;
+      const walker=document.createTreeWalker(body,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{acceptNode(n){
+        if(n.nodeType===1 && (n.matches(ANSWER_CHROME)||n.style?.display==='none'||n.style?.visibility==='hidden'))return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }});
+      for(let n=walker.nextNode();n;n=walker.nextNode()) {
+        if(n.nodeType===1) {
+          if(n.matches(rich))return true;
+          continue;
+        }
+        // Empty wrappers and accessibility labels are not answers. Short real
+        // answers, including numeric answers, still count as content.
+        const text=(n.nodeValue||'').trim();
+        if(text&&!/^(?:ChatGPT said|You said|ChatGPT 说|你说|您说|Latest response)\s*[:：]?$/i.test(text))return true;
+      }
+    }
+    return false;
+  }
+  function answerIds(node) {
+    // Prefer IDs attached to actual response content over wrapper search IDs,
+    // which can include earlier streaming fragments and transient messages.
+    for(const attrs of [['data-response-body'],['data-chatgpt-selection-message-id','data-message-id','data-message-uuid','data-dil-message-id','data-dil-source-message-id'],['data-chatgpt-search-message-ids']]) {
+      const ids=new Set();
+      const selector=attrs.map(a=>'['+a+']').join(',');
+      for(const el of [node,...node.querySelectorAll(selector)]) {
+        if(answerNodeExcluded(el))continue;
+        for(const attr of attrs)for(const id of (el.getAttribute(attr)||'').split(/\s+/))if(id)ids.add(id);
+      }
+      if(ids.size)return [...ids];
+    }
+    return [];
+  }
+  function getDOMAnswerState(turn) {
+    const node=turn.node;
+    if(!node?.isConnected)return {observed:false,answers:[]};
     return contentTracker.read(node,'outline',turn.key,()=>{
       contentTracker.metrics.outlineBuilds++;
-    let roots = [...node.querySelectorAll(ANSWER_SELECTOR)];
-    if (node.matches(ANSWER_SELECTOR)) roots.unshift(node);
-    roots = outermost(roots).filter(n=>!n.closest(USER_SELECTOR));
-    if (!roots.length) {
-      roots = outermost([...node.querySelectorAll(BODY_SELECTOR)]).filter(n=>!n.closest(USER_SELECTOR));
-    }
-    if (!roots.length && turn.role==='assistant' && !node.querySelector(USER_SELECTOR)) roots=[node];
-    return roots.map((root,i)=>{
-      const ids = answerIds(root);
-      const key = ids[0] || `${turn.key}|reply${i}`;
-      const contentRoots = outermost([...root.querySelectorAll(BODY_SELECTOR)]);
-      if(root.matches(BODY_SELECTOR)) contentRoots.unshift(root);
-      const candidates = [...root.querySelectorAll(HEADING_SELECTOR)];
-      const headings = candidates.map(h => {
-        if(h.closest(USER_SELECTOR) || h.closest(OUTLINE_EXCLUDE)) return null;
-        if(contentRoots.length && !contentRoots.some(body=>body.contains(h))) return null;
-        const text = headingText(h);
-        if(!text || /^(ChatGPT said|You said|你说|您说|ChatGPT 说)\s*[:：]?$/i.test(text)) return null;
-        return {node:h,text,level:clamp(Number(h.getAttribute('aria-level'))||Number(h.tagName.slice(1))||2,1,6),source:'dom'};
-      }).filter(Boolean);
-      return {key,ids,node:root,source:'dom',headings:decorateHeadings(key,headings)};
-      });
+      const collect=selector=>outermost([...(node.matches(selector)?[node]:[]),...node.querySelectorAll(selector)]);
+      let roots=collect(ANSWER_SELECTOR);
+      if(!roots.length)roots=collect(BODY_SELECTOR);
+      const observed=roots.length>0;
+      if(!roots.length&&turn.role==='assistant'&&!node.querySelector(USER_SELECTOR))roots=[node];
+      // New pages explicitly mark final replies. Once a nonempty final reply
+      // exists, activity/streaming siblings are not additional answers.
+      const usable=roots.filter(n=>!answerNodeExcluded(n)&&answerHasPayload(n));
+      const finals=collect(ANSWER_FINAL_SELECTOR).filter(n=>!answerNodeExcluded(n)&&answerHasPayload(n));
+      const selected=finals.length?finals:usable;
+      const answers=[];
+      for(const root of selected) {
+        const ids=answerIds(root);
+        const key=ids[0]||`${turn.key}|reply${roots.indexOf(root)>=0?roots.indexOf(root):answers.length}`;
+        const contentRoots=answerBodyRoots(root);
+        const headings=[...root.querySelectorAll(HEADING_SELECTOR)].map(h=>{
+          if(h.closest(USER_SELECTOR)||h.closest(OUTLINE_EXCLUDE)||h.closest(ANSWER_IGNORE)||isLayoutHeading(h))return null;
+          if(!contentRoots.some(body=>body.contains(h)))return null;
+          const text=headingText(h);
+          if(!text||/^(ChatGPT said|You said|你说|您说|ChatGPT 说)\s*[:：]?$/i.test(text))return null;
+          return {node:h,text,level:clamp(Number(h.getAttribute('aria-level'))||Number(h.tagName.slice(1))||2,1,6),source:'dom'};
+        }).filter(Boolean);
+        const answer={key,ids,node:root,source:'dom',provisional:!finals.length&&!!root.closest('[data-final-response="false"]'),headings:decorateHeadings(key,headings)};
+        // A reused message ID may have several DOM copies during a render.
+        // Prefer the latest nonempty copy, not a second answer entry.
+        const index=answers.findIndex(a=>sameAnswer(a,answer));
+        if(index<0)answers.push(answer);else answers[index]=answer;
+      }
+      return {observed:observed||selected.length>0,answers};
     });
+  }
+  function getDOMAnswers(turn) {return getDOMAnswerState(turn).answers;}
+  function answerInInventory(turn,id) {
+    return !turn.answerInventory||(turn.answers||[]).some(a=>a.key===id||(a.ids||[]).includes(id));
   }
   function sameAnswer(a,b) {
     return a.key===b.key || (a.ids||[]).some(id=>(b.ids||[]).includes(id));
   }
   function enrichTurn(turn) {
-    const dom = getDOMAnswers(turn), cached = answerCache.get(turn.key) || [];
-    const remote = turn.answers || [];
+    const state=getDOMAnswerState(turn),dom=state.answers,cached=answerCache.get(turn.key)||[];
+    const remote=turn.answers||[];
+    // A mounted, observed reply inventory is authoritative even when empty.
+    // Retain this inventory across virtualization instead of unioning stale fragments.
+    const answerInventory=state.observed||!!turn.answerInventory;
     let answers;
-    if (dom.length) {
+    if (state.observed) {
       // Live DOM is authoritative (DIL UI cards and Markdown may differ from API).
       answers = dom;
       for (const a of dom) {
@@ -150,18 +214,18 @@
         }
       }
     } else {
-      answers = remote.length ? remote.map(a=>{
+      answers = turn.answerInventory ? remote : remote.length ? remote.map(a=>{
         const old=cached.find(b=>sameAnswer(a,b));
         return old?.headings.length ? {...old,source:'cache'} : a;
       }) : cached;
       answers = answers.map(a=>({...a,node:a.node?.isConnected?a.node:null,
         headings:a.headings.map(h=>({...h,node:h.node?.isConnected?h.node:null}))}));
     }
-    if (answers.length) {
+    if (answerInventory||answers.length) {
       answerCache.set(turn.key,answers);
       if (answerCache.size>1500) answerCache.delete(answerCache.keys().next().value);
     }
-    return {...turn,answers};
+    return {...turn,answers,answerInventory,answerDOMObserved:state.observed};
   }
   function rawMessageText(item) {
     const c=item?.message?.content||item?.content||{};
