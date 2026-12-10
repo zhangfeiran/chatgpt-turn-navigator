@@ -26,5 +26,6 @@ jobs:
           node tests/test_local_archive.mjs
           node tests/test_rail_footer.mjs
           node tests/test_answer_inventory.mjs
+          node tests/test_save_picker.mjs
       - name: Check reproducible output
         run: git diff --exit-code -- chatgpt-turn-navigator.user.js

@@ -91,6 +91,7 @@
     }
   }
   function initializeEnhancements() {
+    initializeExportDownloadSettings();
     shadow.getElementById('searchScope').addEventListener('change',e=>{bodySearch=e.target.value==='body';searchSelection=0;renderList();});
     shadow.getElementById('copyCurrent').addEventListener('click',()=>exportMarkdown('turn',turns[activeIndex],null,'copy'));
     shadow.getElementById('resumeReading').addEventListener('click',()=>restoreReadingPoint(resumePoint));

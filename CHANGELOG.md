@@ -129,3 +129,10 @@
 - Match URL IDs to transcript and message-level markers. Reject known previous-conversation shells, preserve first-ID assignment for new chats, and avoid guessing between ambiguous legacy containers.
 - Rebind after route, transcript, or container changes, with navigation events and polling; make manual refresh invalidate DOM and parse caches and replace stale history requests.
 - Scope navigation targets and archive queues to accepted current-conversation content. Add privacy-safe binding diagnostics and synthetic SPA regression coverage. Existing local files remain untouched.
+
+## v2.0.5 — Native Markdown Save As
+
+- Default to native save-file selection for manual Markdown downloads; remember picker preference and allow direct browser downloads in settings.
+- Open the picker before asynchronous history retrieval, use fixed UTC+08:00 filename prefixes and respect user-selected names.
+- Preserve copy and silent local archive behavior; distinguish cancellation, unsupported API and write failures; abort pending export writes on conversation switches.
+- Add dependency-free regression tests for picker order, settings, error paths and scope isolation.

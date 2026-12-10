@@ -471,13 +471,18 @@
   function exportTitle() {
     return (document.title||'ChatGPT 对话').replace(/\s*[-–—|]\s*ChatGPT\s*$/i,'').trim()||'ChatGPT 对话';
   }
-  function exportFilename(title,suffix) {
-    let base=[...String(title).replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/,'')].slice(0,75).join('')||'ChatGPT';
-    if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(base)) base='_'+base;
-    const d=new Date(),stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}-${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}${String(d.getSeconds()).padStart(2,'0')}`;
-    return `${base}_${suffix}_${stamp}.md`;
+  function exportFilename(title,suffix,at=Date.now()) {
+    let base=[...String(title).replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').trim()].slice(0,75).join('').replace(/[. ]+$/,'')||'ChatGPT';
+    if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(base))base='_'+base;
+    // Fixed Beijing time; valid Windows filename characters.
+    const stamp=new Date(at+8*60*60*1000).toISOString().slice(0,19).replace('T','_').replace(/:/g,'-')+'+0800';
+    return stamp+' - '+base+' - '+suffix+'.md';
   }
-  function exportBuild(selected,kind,selection=null) {
+  function exportFileSuffix(kind,number,partial=false) {
+    const range=kind==='all'?'全部对话':'第'+String(number).padStart(3,'0')+'轮'+(kind==='answer'?'回答':'QA');
+    return range+(partial?'_部分':'');
+  }
+  function exportBuild(selected,kind,selection=null,requestedAt=Date.now()) {
     const parts=selected.map(({turn,number})=>exportTurnBody(turn,number,selection,kind==='all'));
     const missing=parts.reduce((n,p)=>n+(p.missing.length?1:0),0);
     const generating=!!getTimeline()?.querySelector('[data-is-streaming="true"],[data-message-status="in_progress"]') ||
@@ -493,8 +498,8 @@
       `> 导出范围：${range}${partial?' · 部分内容/快照':''}\n> 导出轮次：${selected.length}\n> 导出时间：${new Date().toISOString()}\n> 原对话：${conversationScope()}`];
     if(notes.length) head.push('> 导出说明\n'+notes.map(n=>'> - '+n).join('\n'));
     const markdown=head.join('\n\n')+'\n\n---\n\n'+parts.map(p=>p.markdown).join('\n\n---\n\n')+'\n';
-    const suffix=(kind==='all'?'全部对话':`第${String(selected[0].number).padStart(3,'0')}轮${kind==='answer'?'回答':'QA'}`)+(partial?'_部分':'');
-    return {markdown,filename:exportFilename(title,suffix),partial,notes,count:selected.length};
+    const suffix=exportFileSuffix(kind,selected[0].number,partial);
+    return {markdown,filename:exportFilename(title,suffix,requestedAt),partial,notes,count:selected.length};
   }
   function exportDownload(result) {
     const blob=new Blob([result.markdown],{type:'text/markdown;charset=utf-8'});

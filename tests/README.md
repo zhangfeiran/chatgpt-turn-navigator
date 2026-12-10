@@ -41,3 +41,7 @@ Run `node tests/test_answer_inventory.mjs` for dependency-free reconciliation/ex
 ## SPA conversation switching
 
 Run `python tests/test_spa_switch.py` with Playwright and Chromium. Uses synthetic route, storage and network fixtures to exercise delayed DOM replacement, reused or multiple scroll hosts, manual refresh, old API responses, legacy layouts and first chat ID assignment. The local archive logic test also verifies the current-transcript readiness gate.
+
+## Native Save As workflow
+
+Run `node tests/test_save_picker.mjs`. Executes the actual export workflow against simulated file-picker and writable-handle interfaces, checking synchronous picker invocation, saved preference, filename, all/Q&A/answer scopes, cancellation, permission/write failure, direct fallback, copy and conversation-switch abort. It does not automate the operating system's native save dialog or real disk writes.

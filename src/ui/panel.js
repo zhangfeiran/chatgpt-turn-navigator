@@ -31,6 +31,14 @@
           <span class="drag-hint">Alt+Shift+F 搜索 · Alt+Shift+J 显示/隐藏 · Alt+Shift+↑↓ 切换</span>
           <div class="setting-actions"><button type="button" id="rebuildOrder" title="历史接口返回 404 时，依次扫描正文并按实际位置重建顺序；扫描完成后恢复阅读位置">↕ 扫描校正排序</button><button type="button" id="diagnose" title="只复制节点数量，不包含聊天内容">复制诊断</button>
             <button type="button" id="resetLayout">恢复默认布局</button><button type="button" id="clearReading">清除阅读记录</button></div>
+          <div class="download-settings">
+            <label for="exportDownloadMode">Markdown 下载方式</label>
+            <select id="exportDownloadMode" aria-label="Markdown 下载方式">
+              <option value="picker">每次弹出另存为窗口</option>
+              <option value="direct">直接下载（浏览器默认）</option>
+            </select>
+            <div id="exportDownloadHelp" class="archive-help"></div>
+          </div>
           <div class="archive-settings">
             <div class="archive-heading">本地 Markdown 自动同步</div>
             <div id="archiveStatus" class="archive-status" role="status" aria-live="polite"></div>
@@ -216,7 +224,7 @@
       if (turns.length) jumpTo(turns.length - 1, true);
     });
     shadow.getElementById('exportAll').addEventListener('click',event=>exportMarkdown('all',null,null,event.shiftKey?'copy':'download'));
-    shadow.getElementById('exportCurrent').addEventListener('click',()=>exportMarkdown('turn',turns[activeIndex]));
+    shadow.getElementById('exportCurrent').addEventListener('click',event=>exportMarkdown('turn',turns[activeIndex],null,event.shiftKey?'copy':'download'));
     shadow.getElementById('refresh').addEventListener('click',refreshDirectory);
     shadow.getElementById('rebuildOrder').addEventListener('click', scanToRepairOrder);
     shadow.getElementById('diagnose').addEventListener('click', async () => {

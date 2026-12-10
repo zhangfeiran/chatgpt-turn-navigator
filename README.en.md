@@ -33,6 +33,12 @@ Grid/flow layout headings and metrics no longer count as document sections; Mark
 
 On sidebar SPA navigation, reset the previous conversation's index, snapshots, requests and navigation state before binding the new transcript. Prefer matching URL and transcript/message conversation markers; reject lingering old shells, including when the scroll container is reused. Keep an already open directory open and show a waiting state until new content is available. Manual refresh rebinds the transcript, resets parsing caches and retries history. Unmarked legacy layouts use observed message identities and wait when competing containers cannot be distinguished. The first URL assignment of a new chat is not a switch to a different existing conversation. Local archive queuing waits for current transcript readiness. No deletion or migration of already saved files.
 
+## v2.0.5 native Save As for Markdown
+
+Manual exports default to the browser's native `showSaveFilePicker()` where supported (desktop Chromium). Choose the destination and edit the suggested filename; the browser may remember the last location for the picker ID. The navigator settings include a persistent direct-download option. Suggested filenames start with the export time in fixed UTC+08:00, independently of the system timezone.
+
+The picker opens directly from the click, before asynchronous history retrieval. Canceling does not trigger a second download. Unsupported browsers fall back to regular downloads with feedback; permission or write errors do not silently download. Conversation changes abort uncommitted writes. A browser may have created an empty file when selecting a destination before a later failure; the script does not delete it. Partial-content notices remain in the Markdown and feedback without changing the user-selected filename. Whole-chat, Q/A, and answer-only downloads share this behavior; Shift-click on footer download buttons copies instead. Local auto-archive behavior remains unchanged.
+
 ## Features
 
 - Navigate conversation turns, including scheduled assistant-only replies.

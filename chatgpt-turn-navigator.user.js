@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT 轮次导航 / Turn Navigator
 // @namespace    https://chatgpt.com/
-// @version      2.0.4
+// @version      2.0.5
 // @description  Modular local-first navigator: safe virtualized navigation, incremental TOCs, Markdown download/copy, cached-body search, reading resume and opt-in local Markdown sync.
 // @author       ChatGPT
 // @match        https://chatgpt.com/*
@@ -15,7 +15,7 @@
 
 (() => {
   'use strict';
-  const SCRIPT_VERSION = '2.0.4';
+  const SCRIPT_VERSION = '2.0.5';
   if (window.__chatgptTurnNavLoaded) return;
   window.__chatgptTurnNavLoaded = true;
 
@@ -295,6 +295,9 @@
     .setting-actions button {background:var(--tn-hover);border:1px solid var(--tn-border);color:var(--tn-text);border-radius:7px;padding:5px 9px;font-size:11px}
     .setting-actions button:hover {border-color:var(--tn-accent)}
     .archive-settings {border-top:1px solid var(--tn-border);padding-top:8px;display:grid;gap:6px;min-width:0;}
+    .download-settings {border-top:1px solid var(--tn-border);padding-top:8px;display:grid;gap:5px;min-width:0;}
+    .download-settings label {display:block;font-size:12px;font-weight:600;color:var(--tn-text);}
+    .download-settings select {width:100%;min-width:0;padding:5px 6px;border:1px solid var(--tn-border);border-radius:6px;color:var(--tn-text);background:var(--tn-bg);font:inherit;font-size:12px;}
     .archive-heading {font-size:12px;font-weight:600;color:var(--tn-text);}
     .archive-status,.archive-help {font-size:11px;line-height:1.5;color:var(--tn-muted);overflow-wrap:anywhere;}
     .archive-actions {justify-content:flex-start;}
@@ -453,6 +456,14 @@
           <span class="drag-hint">Alt+Shift+F 搜索 · Alt+Shift+J 显示/隐藏 · Alt+Shift+↑↓ 切换</span>
           <div class="setting-actions"><button type="button" id="rebuildOrder" title="历史接口返回 404 时，依次扫描正文并按实际位置重建顺序；扫描完成后恢复阅读位置">↕ 扫描校正排序</button><button type="button" id="diagnose" title="只复制节点数量，不包含聊天内容">复制诊断</button>
             <button type="button" id="resetLayout">恢复默认布局</button><button type="button" id="clearReading">清除阅读记录</button></div>
+          <div class="download-settings">
+            <label for="exportDownloadMode">Markdown 下载方式</label>
+            <select id="exportDownloadMode" aria-label="Markdown 下载方式">
+              <option value="picker">每次弹出另存为窗口</option>
+              <option value="direct">直接下载（浏览器默认）</option>
+            </select>
+            <div id="exportDownloadHelp" class="archive-help"></div>
+          </div>
           <div class="archive-settings">
             <div class="archive-heading">本地 Markdown 自动同步</div>
             <div id="archiveStatus" class="archive-status" role="status" aria-live="polite"></div>
@@ -638,7 +649,7 @@
       if (turns.length) jumpTo(turns.length - 1, true);
     });
     shadow.getElementById('exportAll').addEventListener('click',event=>exportMarkdown('all',null,null,event.shiftKey?'copy':'download'));
-    shadow.getElementById('exportCurrent').addEventListener('click',()=>exportMarkdown('turn',turns[activeIndex]));
+    shadow.getElementById('exportCurrent').addEventListener('click',event=>exportMarkdown('turn',turns[activeIndex],null,event.shiftKey?'copy':'download'));
     shadow.getElementById('refresh').addEventListener('click',refreshDirectory);
     shadow.getElementById('rebuildOrder').addEventListener('click', scanToRepairOrder);
     shadow.getElementById('diagnose').addEventListener('click', async () => {
@@ -1973,13 +1984,18 @@
   function exportTitle() {
     return (document.title||'ChatGPT 对话').replace(/\s*[-–—|]\s*ChatGPT\s*$/i,'').trim()||'ChatGPT 对话';
   }
-  function exportFilename(title,suffix) {
-    let base=[...String(title).replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/,'')].slice(0,75).join('')||'ChatGPT';
-    if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(base)) base='_'+base;
-    const d=new Date(),stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}-${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}${String(d.getSeconds()).padStart(2,'0')}`;
-    return `${base}_${suffix}_${stamp}.md`;
+  function exportFilename(title,suffix,at=Date.now()) {
+    let base=[...String(title).replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').trim()].slice(0,75).join('').replace(/[. ]+$/,'')||'ChatGPT';
+    if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(base))base='_'+base;
+    // Fixed Beijing time; valid Windows filename characters.
+    const stamp=new Date(at+8*60*60*1000).toISOString().slice(0,19).replace('T','_').replace(/:/g,'-')+'+0800';
+    return stamp+' - '+base+' - '+suffix+'.md';
   }
-  function exportBuild(selected,kind,selection=null) {
+  function exportFileSuffix(kind,number,partial=false) {
+    const range=kind==='all'?'全部对话':'第'+String(number).padStart(3,'0')+'轮'+(kind==='answer'?'回答':'QA');
+    return range+(partial?'_部分':'');
+  }
+  function exportBuild(selected,kind,selection=null,requestedAt=Date.now()) {
     const parts=selected.map(({turn,number})=>exportTurnBody(turn,number,selection,kind==='all'));
     const missing=parts.reduce((n,p)=>n+(p.missing.length?1:0),0);
     const generating=!!getTimeline()?.querySelector('[data-is-streaming="true"],[data-message-status="in_progress"]') ||
@@ -1995,8 +2011,8 @@
       `> 导出范围：${range}${partial?' · 部分内容/快照':''}\n> 导出轮次：${selected.length}\n> 导出时间：${new Date().toISOString()}\n> 原对话：${conversationScope()}`];
     if(notes.length) head.push('> 导出说明\n'+notes.map(n=>'> - '+n).join('\n'));
     const markdown=head.join('\n\n')+'\n\n---\n\n'+parts.map(p=>p.markdown).join('\n\n---\n\n')+'\n';
-    const suffix=(kind==='all'?'全部对话':`第${String(selected[0].number).padStart(3,'0')}轮${kind==='answer'?'回答':'QA'}`)+(partial?'_部分':'');
-    return {markdown,filename:exportFilename(title,suffix),partial,notes,count:selected.length};
+    const suffix=exportFileSuffix(kind,selected[0].number,partial);
+    return {markdown,filename:exportFilename(title,suffix,requestedAt),partial,notes,count:selected.length};
   }
   function exportDownload(result) {
     const blob=new Blob([result.markdown],{type:'text/markdown;charset=utf-8'});
@@ -2007,34 +2023,118 @@
   }
 
   // ===== src/markdown/actions.js =====
-  async function exportMarkdown(kind='all',target=null,answerSelection=null,delivery='download') {
-    if(exportBusy)return;
-    pinPanelOpen();const scope=conversationScope(),ticket=++exportEpoch;
-    const targetIds=target?turnIds(target):kind==='all'?[]:turnIds(turns[activeIndex]);
-    exportBusy=true;syncExportButtons();
-    setHint(`正在准备 Markdown${delivery==='copy'?'以复制':'文件'}…`,120000);
+  const EXPORT_DOWNLOAD_MODE_KEY='chatgpt-turn-nav-download-mode-v1';
+  let exportDownloadMode='picker';
+  try{if(localStorage.getItem(EXPORT_DOWNLOAD_MODE_KEY)==='direct')exportDownloadMode='direct';}catch(_){}
+  function exportPickerSupported() {
+    return typeof window.showSaveFilePicker==='function';
+  }
+  function setExportDownloadMode(mode) {
+    exportDownloadMode=mode==='direct'?'direct':'picker';
+    try{localStorage.setItem(EXPORT_DOWNLOAD_MODE_KEY,exportDownloadMode);}catch(_){}
+  }
+  function initializeExportDownloadSettings() {
+    const control=shadow.getElementById('exportDownloadMode'),help=shadow.getElementById('exportDownloadHelp');
+    const render=()=>{
+      control.value=exportDownloadMode;
+      help.textContent=exportDownloadMode==='direct'?'按浏览器原有下载设置保存。':
+        exportPickerSupported()?'每次选择文件位置和名称；上次目录由浏览器记忆。':'当前浏览器不支持原生另存为，将按普通下载处理。';
+    };
+    render();
+    control.addEventListener('change',()=>{setExportDownloadMode(control.value);render();});
+    window.addEventListener('storage',e=>{
+      if(e.key===EXPORT_DOWNLOAD_MODE_KEY||e.key===null){exportDownloadMode=e.newValue==='direct'?'direct':'picker';render();}
+    });
+  }
+  function exportChooseFile(suggestedName) {
+    // Called directly in the initiating click, before any history request
+    // or await. The browser manages the last directory for this picker ID.
+    return window.showSaveFilePicker({
+      id:'ctn-markdown-export',suggestedName,
+      types:[{description:'Markdown 文档',accept:{'text/markdown':['.md']}}],
+      excludeAcceptAllOption:true
+    });
+  }
+  async function exportWriteChosenFile(handle,markdown,live) {
+    if(!live())return false;
+    const writable=await handle.createWritable();
     try {
+      if(!live()){await writable.abort();return false;}
+      await writable.write(markdown);
+      if(!live()){await writable.abort();return false;}
+      await writable.close();
+      return true;
+    } catch(error){try{await writable.abort();}catch(_){}throw error;}
+  }
+  async function exportMarkdown(kind='all',target=null,answerSelection=null,delivery='download') {
+    // Do not export old DOM rows under a new route, even before the route
+    // observer has had a chance to reset the conversation.
+    if(currentScope!==conversationScope()){
+      safeUpdate(true);setHint('对话刚切换，请在新目录中重新选择导出。',7000);return;
+    }
+    if(exportBusy)return;
+    pinPanelOpen();
+    const scope=conversationScope(),ticket=++exportEpoch;
+    const live=()=>scope===conversationScope()&&scope===currentScope&&ticket===exportEpoch;
+    const targetIds=target?turnIds(target):kind==='all'?[]:turnIds(turns[activeIndex]);
+    const requestedAt=Date.now(),mode=exportDownloadMode;
+    const usePicker=delivery==='download'&&mode==='picker'&&exportPickerSupported();
+    const unsupported=delivery==='download'&&mode==='picker'&&!usePicker;
+    const selection=()=>{
+      const all=turns.map((turn,i)=>({turn,number:i+1}));
+      return kind==='all'?all:all.filter(({turn})=>turnIds(turn).some(id=>targetIds.includes(id))).slice(0,1);
+    };
+    exportBusy=true;syncExportButtons();
+    let handle=null;
+    try {
+      if(usePicker) {
+        // A native save picker needs transient user activation. Do not wait
+        // for API or heavy Markdown serialization before opening it.
+        const initial=selection();
+        if(!initial.length)throw new Error('当前尚未取得要导出的轮次，请加载后重试。');
+        const suggestedName=exportFilename(exportTitle(),exportFileSuffix(kind,initial[0].number),requestedAt);
+        setHint('请选择 Markdown 文件的保存位置和名称…',120000);
+        try {handle=await exportChooseFile(suggestedName);}
+        catch(error) {
+          if(!live())return;
+          if(error?.name==='AbortError'){setHint('已取消保存。');return;}
+          if(error?.name==='SecurityError'||error?.name==='NotAllowedError')
+            throw new Error('浏览器未允许打开另存为窗口。可在设置中切换为直接下载后重试。');
+          throw error;
+        }
+        if(!live())return;
+      }
+      setHint(delivery==='copy'?'正在准备 Markdown 以复制…':'正在准备 Markdown 文件…',120000);
       safeUpdate(false);
-      let selected=kind==='all'?turns:turns.filter(t=>turnIds(t).some(id=>targetIds.includes(id))).slice(0,1);
-      const hasBody=selected.length&&selected.every((t,i)=>!exportTurnBody(t,i+1,answerSelection).missing.length);
-      // Local Q/A and answer exports are immediate. Full-history reads remain
-      // optional, have a cooldown after explicit 404s, and never drive scrolling.
+      if(!live())return;
+      let selected=selection();
+      const hasBody=selected.length&&selected.every(({turn,number})=>!exportTurnBody(turn,number,answerSelection).missing.length);
+      // Full history is optional. Keep the existing cooldown and never
+      // scroll automatically to obtain history.
       const needHistory=kind==='all'?!apiComplete:!hasBody;
       if(needHistory&&chatId()&&Date.now()>=apiCooldownUntil)await loadApiIndex(false);
-      if(scope!==conversationScope()||ticket!==exportEpoch)return;
+      if(!live())return;
       safeUpdate(false);
-      const all=turns.map((turn,i)=>({turn,number:i+1}));
-      selected=kind==='all'?all:all.filter(({turn})=>turnIds(turn).some(id=>targetIds.includes(id))).slice(0,1);
+      if(!live())return;
+      selected=selection();
       if(!selected.length)throw new Error('要导出的消息当前不在索引中，请重新选择。');
-      const result=exportBuild(selected,kind,answerSelection);
+      const result=exportBuild(selected,kind,answerSelection,requestedAt);
+      const detail=result.partial?'（部分内容，见文件说明）':'';
       if(delivery==='copy') {
         const copied=await copyMarkdownText(result.markdown);
-        if(scope!==conversationScope()||ticket!==exportEpoch)return;
-        setHint(copied?`已复制 ${result.count} 轮 Markdown${result.partial?'（部分内容/快照）':''}。`:'Markdown 已准备好，请在文本框中手动复制。',10000);
+        if(!live())return;
+        setHint(copied?'已复制 '+result.count+' 轮 Markdown'+(result.partial?'（部分内容/快照）':'')+'。':'Markdown 已准备好，请在文本框中手动复制。',10000);
+      } else if(handle) {
+        // The user's chosen filename is authoritative. Partial status is
+        // still recorded in the document and toast, never renamed silently.
+        const saved=await exportWriteChosenFile(handle,result.markdown,live);
+        if(saved&&live())setHint('已保存 '+result.count+' 轮 Markdown'+detail+'。',12000);
       } else {
-        exportDownload(result);setHint(`已导出 ${result.count} 轮 Markdown${result.partial?'（部分内容，见文件说明）':''}。`,12000);
+        if(!live())return;
+        exportDownload(result);
+        setHint((unsupported?'浏览器不支持另存为，已按普通下载处理。':'')+'已发起 '+result.count+' 轮 Markdown 下载'+detail+'。',12000);
       }
-    } catch(error){if(scope===conversationScope()&&ticket===exportEpoch)setHint('Markdown 操作失败：'+String(error?.message||error).slice(0,160),9000);}
+    } catch(error){if(live())setHint('Markdown 操作失败：'+String(error?.message||error).slice(0,160),9000);}
     finally{if(ticket===exportEpoch){exportBusy=false;syncExportButtons();}}
   }
 
@@ -3542,6 +3642,7 @@
     }
   }
   function initializeEnhancements() {
+    initializeExportDownloadSettings();
     shadow.getElementById('searchScope').addEventListener('change',e=>{bodySearch=e.target.value==='body';searchSelection=0;renderList();});
     shadow.getElementById('copyCurrent').addEventListener('click',()=>exportMarkdown('turn',turns[activeIndex],null,'copy'));
     shadow.getElementById('resumeReading').addEventListener('click',()=>restoreReadingPoint(resumePoint));

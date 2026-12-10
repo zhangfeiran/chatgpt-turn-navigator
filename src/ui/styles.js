@@ -52,6 +52,9 @@
     .setting-actions button {background:var(--tn-hover);border:1px solid var(--tn-border);color:var(--tn-text);border-radius:7px;padding:5px 9px;font-size:11px}
     .setting-actions button:hover {border-color:var(--tn-accent)}
     .archive-settings {border-top:1px solid var(--tn-border);padding-top:8px;display:grid;gap:6px;min-width:0;}
+    .download-settings {border-top:1px solid var(--tn-border);padding-top:8px;display:grid;gap:5px;min-width:0;}
+    .download-settings label {display:block;font-size:12px;font-weight:600;color:var(--tn-text);}
+    .download-settings select {width:100%;min-width:0;padding:5px 6px;border:1px solid var(--tn-border);border-radius:6px;color:var(--tn-text);background:var(--tn-bg);font:inherit;font-size:12px;}
     .archive-heading {font-size:12px;font-weight:600;color:var(--tn-text);}
     .archive-status,.archive-help {font-size:11px;line-height:1.5;color:var(--tn-muted);overflow-wrap:anywhere;}
     .archive-actions {justify-content:flex-start;}
