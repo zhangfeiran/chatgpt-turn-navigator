@@ -217,7 +217,7 @@
     });
     shadow.getElementById('exportAll').addEventListener('click',event=>exportMarkdown('all',null,null,event.shiftKey?'copy':'download'));
     shadow.getElementById('exportCurrent').addEventListener('click',()=>exportMarkdown('turn',turns[activeIndex]));
-    shadow.getElementById('refresh').addEventListener('click', () => { apiFailures=0; apiRetryAt=0; update(true); loadApiIndex(true); });
+    shadow.getElementById('refresh').addEventListener('click',refreshDirectory);
     shadow.getElementById('rebuildOrder').addEventListener('click', scanToRepairOrder);
     shadow.getElementById('diagnose').addEventListener('click', async () => {
       const output = JSON.stringify(diagnose(), null, 2);

@@ -122,3 +122,10 @@
 - Recognize nonempty final response markers, prefer actual body message IDs, and filter empty, hidden, analysis and duplicate reply shells while keeping distinct meaningful replies.
 - Preserve the latest observed answer inventory across unmounts; apply it to export snapshots, history fallback, cached-body search and local archive selection. Never restore explicitly discarded temporary replies from stale metadata.
 - Observe final-response and identity attribute transitions and skip empty API assistant replies. Existing local files are not deleted.
+
+## v2.0.4 — Scope-safe SPA conversation switches
+
+- Reset prior conversation data before rebinding observers; keep an open directory visible while waiting for the new transcript.
+- Match URL IDs to transcript and message-level markers. Reject known previous-conversation shells, preserve first-ID assignment for new chats, and avoid guessing between ambiguous legacy containers.
+- Rebind after route, transcript, or container changes, with navigation events and polling; make manual refresh invalidate DOM and parse caches and replace stale history requests.
+- Scope navigation targets and archive queues to accepted current-conversation content. Add privacy-safe binding diagnostics and synthetic SPA regression coverage. Existing local files remain untouched.

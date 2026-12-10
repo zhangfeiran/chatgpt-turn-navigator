@@ -29,6 +29,10 @@ When history is unconfirmed, the collapsed navigator rail follows actual transcr
 
 Grid/flow layout headings and metrics no longer count as document sections; Markdown retains their text as non-heading emphasis. Nonempty explicitly marked final responses take precedence over transient siblings. Empty/hidden/analysis wrappers and duplicate copies of the same message ID are excluded. The last observed answer inventory survives virtualization and governs export, cached search and local archive selection, preventing old API/cache fragments from returning. Older unmarked pages retain distinct meaningful replies; no blanket last-reply rule or deletion of existing local files.
 
+## v2.0.4 conversation switching and refresh
+
+On sidebar SPA navigation, reset the previous conversation's index, snapshots, requests and navigation state before binding the new transcript. Prefer matching URL and transcript/message conversation markers; reject lingering old shells, including when the scroll container is reused. Keep an already open directory open and show a waiting state until new content is available. Manual refresh rebinds the transcript, resets parsing caches and retries history. Unmarked legacy layouts use observed message identities and wait when competing containers cannot be distinguished. The first URL assignment of a new chat is not a switch to a different existing conversation. Local archive queuing waits for current transcript readiness. No deletion or migration of already saved files.
+
 ## Features
 
 - Navigate conversation turns, including scheduled assistant-only replies.

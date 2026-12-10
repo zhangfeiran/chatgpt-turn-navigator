@@ -238,7 +238,7 @@
     });
     if(!filteredIndices.length) {
       const empty=document.createElement('div');empty.className='empty';
-      empty.textContent=mountedOnly?'没有已加载且匹配的轮次，可关闭「仅已加载」':'没有匹配的提问或章节标题';fragment.append(empty);
+      empty.textContent=!turns.length&&isChatPage()&&!conversationDOMReady()?'等待当前对话正文加载…':mountedOnly?'没有已加载且匹配的轮次，可关闭「仅已加载」':'没有匹配的提问或章节标题';fragment.append(empty);
     }
     list.replaceChildren(fragment);list.scrollTop=oldScroll;
     if(focusedId) [...list.querySelectorAll('[data-nav-id]')].find(el=>el.dataset.navId===focusedId)?.focus({preventScroll:true});

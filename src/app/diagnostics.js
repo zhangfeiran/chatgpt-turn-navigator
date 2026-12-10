@@ -13,6 +13,7 @@
       indexedAPITurns: apiTurns.length, apiAssistantOnlyTurns: apiTurns.filter(t=>t.role==='assistant').length,
       displayedTurns: turns.length, displayedAssistantOnlyTurns: turns.filter(t=>t.role==='assistant').length,
       timelineFound: !!getTimeline(), sidebarFound: !!document.querySelector('[data-app-action-sidebar-scroll]'),
+      conversationBinding:{state:timelineBindingState,routeCurrent:currentScope===conversationScope(),domReady:conversationDOMReady(),excludedOldShells:foreignShellCount},
       turnKeyNodes: getTimeline()?.querySelectorAll('[data-turn-key]').length || 0,
       userBubbles: getTimeline()?.querySelectorAll('[data-user-message-bubble]').length || 0,
       attachedTurns: turns.filter(t => !!t.node?.isConnected).length,

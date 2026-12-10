@@ -1,38 +1,51 @@
   function isChatPage() { return CHAT_PATH.test(location.pathname); }
   function update(force = false) {
     runtimeMetrics.updates++;
-    lifecycle?.flush();
     if (!host?.isConnected) document.body?.appendChild(host);
     currentURL=location.href;
     if (currentScope !== conversationScope()) {
-      currentScope=conversationScope(); fetchGeneration++; jumpSerial++; seekingIndex = -1;
+      const nextScope=conversationScope();
+      rememberOutgoingTurns(nextScope);
+      // Reset before attaching observers or reading any DOM for the new route.
+      currentScope=nextScope; fetchGeneration++; jumpSerial++; seekingIndex = -1;
+      // Clear cross-conversation data before any UI work that could throw.
+      turns=[];indexCatalog=[];apiTurns=[];apiPending=null;apiKey='';
+      answerCache.clear();force=true;
       apiController?.abort();apiController=null;
       navigation.cancel('conversation');geometry.reset();orderEvidence.reset();contentTracker.reset();
-      liveTimeline=null;apiCooldownUntil=0;searchBodyMemo.clear();
+      apiCooldownUntil=0;searchBodyMemo.clear();
+      apiComplete=false;apiFailures=0;apiRetryAt=0;apiOutlineErrors=0;
+      resetExportState();
       if(shadow){shadow.getElementById('copyFallback').hidden=true;shadow.getElementById('copyText').value='';shadow.getElementById('mdActions').hidden=true;}
       resumePoint=readingStore.load(conversationScope());readingTouched=false;lastReadingPoint=null;
       clearTimeout(readingTimer);syncReadingButton();
-      resetExportState();
-      indexCatalog=[];apiComplete=false;apiFailures=0;apiRetryAt=0;apiOutlineErrors=0;
-      scanToken && (scanToken.cancelled=true);
+      if(scanToken)scanToken.cancelled=true;
+      scanToken=null;scanBusy=false;scanLastSteps=0;scanLastSeen=0;
+      if(shadow){const rebuild=shadow.getElementById('rebuildOrder');if(rebuild)rebuild.textContent='↕ 扫描校正排序';}
       totalOrderCorrections=0;lastOrderCheck={mountedCompared:0,corrected:false,corrections:0};
       totalSpatialCorrections=0;lastSpatialCheck={observed:0,corrected:false,corrections:0};
-      apiKey = ''; apiTurns = []; apiPending = null;
       apiStatus = '等待读取'; apiError = ''; apiPages = 0; apiTruncated=false;
       knownLabels.clear(); lastFingerprint = '';
-      pinned = false; togglePanel(false);
+      clearTimeout(hoverCloseTimer);preview.style.display='none';
+      // Keep a pinned directory open across sidebar navigation, but clear
+      // its content immediately. Do not leave old rows clickable.
+      if(!isChatPage()){pinned=false;togglePanel(false);}
+      list.replaceChildren();list.scrollTop=0;counter.textContent='0 轮';
       search.value = ''; lastSearch = '';
       returnPositions = []; updateReturnButton();
       mountedOnly = false; searchSelection = 0; filteredIndices = [];
       syncFilterButton();
-      activeIndex = 0; activeSectionKey=''; navigationTargets=[]; answerCache.clear(); loadOutlineState(); hintUntil=0;
+      activeIndex = 0; activeSectionKey=''; navigationTargets=[]; loadOutlineState(); hintUntil=0;
       clearTimeout(hintTimer);hintTimer=0;const hintEl=shadow?.getElementById('hint');if(hintEl)hintEl.hidden=true;
     }
+    // Re-select the real transcript, even if its old scroll container is
+    // still connected, and attach observers to the selected conversation.
+    if(lifecycle)lifecycle.flush();else getTimeline(true);
     host.dataset.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
     const dom = detectTurns();
     const enabled = (isChatPage() || dom.length > 0) && innerWidth >= CONFIG.minViewportWidth && isVisible;
     host.dataset.disabled = enabled ? 'false' : 'true';
-    if (!enabled) return;
+    if (!enabled) {acceptedTranscript=null;return;}
     const previousActive=turns[activeIndex];
     turns = mergeTurns(dom).map(enrichTurn);
     if(previousActive) {
@@ -42,6 +55,7 @@
     for(const turn of turns) {
       try { captureExportDOM(turn); } catch (_) { /* Export capture must not block the navigator. */ }
     }
+    acceptedTranscript=dom.length?getTranscriptRoot():null;
     indexCatalog=turns.map(metadataSnapshot);
     // Retain outlines, not detached DOM trees. The live turns array owns live nodes.
     for(const t of indexCatalog) if(t.answers.length) answerCache.set(t.key,t.answers);
@@ -58,8 +72,18 @@
     archiveObserve();
     if (chatId() && !apiPending && apiKey !== `${location.origin}:${chatId()}`) {
       // Read once per conversation, not on every DOM mutation.
-      setTimeout(() => loadApiIndex(), 150);
+      const expectedScope=currentScope;
+      setTimeout(()=>{if(currentScope===expectedScope&&conversationScope()===expectedScope)loadApiIndex();},150);
     }
+  }
+  function refreshDirectory() {
+    // Keep valid unmounted history for this conversation, but never reuse a
+    // cached DOM binding or parsing memo when the user asks to re-read.
+    apiFailures=0;apiRetryAt=0;apiCooldownUntil=0;
+    invalidateTimelineBinding();contentTracker.reset();exportDOMMemo=new WeakMap();
+    lastFingerprint='';
+    safeUpdate(true);
+    if(currentScope===conversationScope()&&chatId())void loadApiIndex(true);
   }
   function scheduleUpdate() {
     // Throttle instead of trailing-only debounce: streaming never starves indexing.

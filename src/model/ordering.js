@@ -31,10 +31,10 @@
     // This also works if API is unavailable, partial, or omits scheduled replies.
     annotateSpatialPositions(dom);
     const history=mergeIndexSequences(apiTurns, indexCatalog);
-    const merged=mergeIndexSequences(history,dom), timeline=getTimeline();
+    const merged=mergeIndexSequences(history,dom), mountedNodes=new Set(dom.map(t=>t.node));
     reconcileSpatialOrder(merged);
     reconcileVisibleOrder(merged,dom);
-    return merged.map(t=>({...t,node:t.node?.isConnected && timeline?.contains(t.node)?t.node:null}));
+    return merged.map(t=>({...t,node:t.node?.isConnected&&mountedNodes.has(t.node)?t.node:null}));
   }
   function acceptAPIIndex(result, complete) {
     if(complete) {

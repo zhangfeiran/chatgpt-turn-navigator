@@ -16,7 +16,7 @@ def check(name,condition,detail=None):
 
 SOURCE=Path(os.environ.get('NAV_SCRIPT',str(ROOT/'chatgpt-turn-navigator.user.js'))).read_text()
 HOOK='''window.__test={get turns(){return turns;},update:safeUpdate,detectTurns,jumpTo,scanToRepairOrder,
-getTimeline,exportBuild,exportMarkdown,exportRebaseAnswerHeadings,normalizeFlat,normalizeTree,orderEvidence,geometry,contentTracker,navigation,
+getTimeline,getTranscriptRoot,conversationDOMReady,refreshDirectory,exportBuild,exportMarkdown,exportRebaseAnswerHeadings,normalizeFlat,normalizeTree,orderEvidence,geometry,contentTracker,navigation,
 get indexCatalog(){return indexCatalog;},set indexCatalog(v){indexCatalog=v;},get apiTurns(){return apiTurns;},
 set apiTurns(v){apiTurns=v;},get exportDOM(){return exportDOM;},exportTurnBody,exportMarkdownDOM,
 captureReadingPoint,restoreReadingPoint,saveReadingPosition,userNavigationIntent,readingStore,
@@ -50,6 +50,9 @@ class Harness:
     self.page.route('**/*',lambda r:r.abort())
     self.page.set_content(html or doc(''.join(turn(i) for i in range(4))))
     self.page.evaluate(SETUP)
+    # Saved pages carry the real transcript marker. Match the fixture route
+    # to that ID before booting, unless the test overrides it explicitly.
+    self.page.evaluate('''()=>{const id=document.querySelector('[data-chatgpt-conversation-selection-target]')?.getAttribute('data-chatgpt-conversation-selection-target');if(id&&/^[a-zA-Z0-9-]+$/.test(id)){__fixtureLocation.pathname='/c/'+id;__fixtureLocation.href=__fixtureLocation.origin+__fixtureLocation.pathname;}}''')
     if setup:self.page.evaluate(setup)
     if run:self.start()
  def start(self):self.page.add_script_tag(content=INSTRUMENTED);self.page.wait_for_timeout(480)

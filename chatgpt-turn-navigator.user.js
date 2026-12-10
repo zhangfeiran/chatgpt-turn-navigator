@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT 轮次导航 / Turn Navigator
 // @namespace    https://chatgpt.com/
-// @version      2.0.3
+// @version      2.0.4
 // @description  Modular local-first navigator: safe virtualized navigation, incremental TOCs, Markdown download/copy, cached-body search, reading resume and opt-in local Markdown sync.
 // @author       ChatGPT
 // @match        https://chatgpt.com/*
@@ -15,7 +15,7 @@
 
 (() => {
   'use strict';
-  const SCRIPT_VERSION = '2.0.3';
+  const SCRIPT_VERSION = '2.0.4';
   if (window.__chatgptTurnNavLoaded) return;
   window.__chatgptTurnNavLoaded = true;
 
@@ -639,7 +639,7 @@
     });
     shadow.getElementById('exportAll').addEventListener('click',event=>exportMarkdown('all',null,null,event.shiftKey?'copy':'download'));
     shadow.getElementById('exportCurrent').addEventListener('click',()=>exportMarkdown('turn',turns[activeIndex]));
-    shadow.getElementById('refresh').addEventListener('click', () => { apiFailures=0; apiRetryAt=0; update(true); loadApiIndex(true); });
+    shadow.getElementById('refresh').addEventListener('click',refreshDirectory);
     shadow.getElementById('rebuildOrder').addEventListener('click', scanToRepairOrder);
     shadow.getElementById('diagnose').addEventListener('click', async () => {
       const output = JSON.stringify(diagnose(), null, 2);
@@ -740,20 +740,134 @@
   const SHELL_SELECTOR = '[data-turn-key], [data-testid^="conversation-turn-"], [data-turn-id][data-turn]';
   const USER_SELECTOR = '[data-user-message-bubble="true"], [data-message-author-role="user"], [data-role="user"], [data-message-author="user"], [data-testid="user-message"]';
   const ASSISTANT_SELECTOR = '[data-message-author-role="assistant"], [data-role="assistant"]';
-  function getTimeline() {
-    // NEVER select an arbitrary overflow-y-auto: the first matching node is the sidebar.
-    if(liveTimeline?.isConnected) return liveTimeline;
-    const exact = document.querySelector('[data-app-action-timeline-scroll]');
-    if (exact) return (liveTimeline=exact);
-    const named = document.querySelector('.thread-scroll-container, [data-testid="conversation-scroll-container"]');
-    if (named && !named.closest('nav, aside, [data-app-action-sidebar-scroll]')) return (liveTimeline=named);
-    const target = document.querySelector('[data-thread-find-target="conversation"]');
-    for(let p=target?.parentElement;p;p=p.parentElement) {
-      if (p.closest('nav, aside, [data-app-action-sidebar-scroll]')) return null;
-      const css=getComputedStyle(p);
-      if (/(auto|scroll)/.test(css.overflowY) && p.scrollHeight>p.clientHeight) return (liveTimeline=p);
+  const TIMELINE_SELECTOR='[data-app-action-timeline-scroll],.thread-scroll-container,[data-testid="conversation-scroll-container"]';
+  const TRANSCRIPT_SCOPE_ATTR='data-chatgpt-conversation-selection-target';
+  const TRANSCRIPT_SCOPE_SELECTOR='['+TRANSCRIPT_SCOPE_ATTR+']';
+  const MESSAGE_SCOPE_ATTR='data-chatgpt-selection-conversation-id';
+  const TIMELINE_EXCLUDED='nav,aside,[data-app-action-sidebar-scroll],[hidden],[aria-hidden="true"],[inert]';
+  let liveTranscript=null,liveTimelineScope='',timelineBindingState='unbound',acceptedTranscript=null;
+  const outgoingScopeIds=new Map(),outgoingShellScopes=new WeakMap();
+  let foreignTurnIds=new Set(),foreignShellCount=0;
+  function reliableDOMId(id) {
+    return typeof id==='string'&&!!id&&!/^(?:local-\d+|anon-\d+|fallback-turn-\d+|true|false)$/i.test(id);
+  }
+  function invalidateTimelineBinding() {
+    liveTimeline=null;liveTranscript=null;liveTimelineScope='';timelineBindingState='unbound';acceptedTranscript=null;
+  }
+  function rememberOutgoingTurns(nextScope) {
+    // Use the previous *accepted* inventory, never the DOM after URL changes.
+    // A draft/new-chat page can acquire its first /c/ ID without replacing
+    // its messages. Only a previously identified conversation is foreign.
+    if(CHAT_PATH.test(new URL(currentScope).pathname)) {
+      const ids=new Set(turns.flatMap(turnIds).filter(reliableDOMId));
+      if(ids.size)outgoingScopeIds.set(currentScope,ids);
+      for(const t of turns)if(t.node)outgoingShellScopes.set(t.node,currentScope);
+    }
+    outgoingScopeIds.delete(nextScope);
+    while(outgoingScopeIds.size>6)outgoingScopeIds.delete(outgoingScopeIds.keys().next().value);
+    foreignTurnIds=new Set([...outgoingScopeIds.values()].flatMap(s=>[...s]));
+    foreignShellCount=0;invalidateTimelineBinding();
+  }
+  function visibleTimelineCandidate(node,requireBox=true) {
+    if(!node?.isConnected||node.closest(TIMELINE_EXCLUDED))return false;
+    for(let el=node;el;el=el.parentElement) {
+      const css=getComputedStyle(el);
+      if(css.display==='none'||css.visibility==='hidden'||css.visibility==='collapse'||css.contentVisibility==='hidden')return false;
+    }
+    if(!requireBox)return true;
+    const box=node.getBoundingClientRect();
+    return box.width>0&&box.height>0;
+  }
+  function timelineForTranscript(root) {
+    const exact=root.closest(TIMELINE_SELECTOR);
+    if(exact&&visibleTimelineCandidate(exact))return exact;
+    for(let el=root.parentElement;el;el=el.parentElement) {
+      if(el.closest(TIMELINE_EXCLUDED))break;
+      if(/^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)&&visibleTimelineCandidate(el))return el;
     }
     return null;
+  }
+  function chooseTimelineBinding(id) {
+    // Modern pages expose the conversation ID on the actual transcript, not
+    // on the reusable scrolling container. Never read a mismatched transcript.
+    const marked=[];
+    for(const root of document.querySelectorAll(TRANSCRIPT_SCOPE_SELECTOR)) {
+      if(!visibleTimelineCandidate(root,false))continue;
+      const timeline=timelineForTranscript(root);
+      if(timeline)marked.push({root,timeline,id:root.getAttribute(TRANSCRIPT_SCOPE_ATTR)});
+    }
+    if(marked.length) {
+      const matching=id?marked.filter(m=>m.id===id):marked;
+      if(!matching.length)return {state:'waiting-scope'};
+      // Prefer the current matching transcript when equivalent candidates
+      // coexist, then the primary document region and the larger viewport.
+      const score=m=>(m.root===liveTranscript?1e12:0)+(m.timeline.closest('main')?1e9:0)+m.timeline.clientWidth*m.timeline.clientHeight;
+      matching.sort((a,b)=>score(b)-score(a));
+      return {...matching[0],state:id?'matched':'unverified'};
+    }
+    // Compatibility for older layouts without a conversation scope marker.
+    // Exclude hosts containing hidden marked transcripts, rather than reading
+    // their old message shells through a generic fallback.
+    const candidates=[...document.querySelectorAll(TIMELINE_SELECTOR)].filter(n=>
+      visibleTimelineCandidate(n)&&!n.querySelector(TRANSCRIPT_SCOPE_SELECTOR)&&!n.matches(TRANSCRIPT_SCOPE_SELECTOR));
+    for(const root of document.querySelectorAll('[data-thread-find-target="conversation"]')) {
+      if(!visibleTimelineCandidate(root,false)||root.closest(TRANSCRIPT_SCOPE_SELECTOR))continue;
+      const timeline=timelineForTranscript(root);
+      if(timeline&&!timeline.querySelector(TRANSCRIPT_SCOPE_SELECTOR)&&!candidates.includes(timeline))candidates.push(timeline);
+    }
+    if(!candidates.length)return {state:'waiting-dom'};
+    // If two legacy hosts are simultaneously visible, there is no reliable
+    // conversation identity. Do not arbitrarily adopt the first old host.
+    const primary=candidates.filter(n=>n.closest('main'));
+    const pool=primary.length?primary:candidates;
+    const outer=pool.filter(n=>!pool.some(p=>p!==n&&p.contains(n)));
+    if(outer.length!==1)return {state:'ambiguous'};
+    const timeline=outer[0];
+    const roots=[...timeline.querySelectorAll('[data-thread-find-target="conversation"]')].filter(n=>visibleTimelineCandidate(n,false));
+    if(roots.length>1)return {state:'ambiguous'};
+    return {timeline,root:roots[0]||timeline,state:'unverified'};
+  }
+  function getTimeline(force=false) {
+    const scope=conversationScope();
+    // Route events may arrive between two normal update ticks. Old bindings
+    // are never returned to navigation, capture or export in that interval.
+    if(scope!==currentScope)return null;
+    const id=chatId();
+    if(!force&&liveTimelineScope===scope) {
+      if(!liveTimeline)return null;
+      if(liveTimeline.isConnected&&liveTranscript?.isConnected&&liveTimeline.contains(liveTranscript)&&
+         !liveTranscript.closest(TIMELINE_EXCLUDED)&&
+         (!id||(timelineBindingState!=='matched'&&!liveTranscript.hasAttribute(TRANSCRIPT_SCOPE_ATTR))||
+          liveTranscript.getAttribute(TRANSCRIPT_SCOPE_ATTR)===id))return liveTimeline;
+    }
+    const next=chooseTimelineBinding(id);
+    if(next.root!==liveTranscript)acceptedTranscript=null;
+    liveTimeline=next.timeline||null;liveTranscript=next.root||null;
+    liveTimelineScope=scope;timelineBindingState=next.state;
+    return liveTimeline;
+  }
+  function getTranscriptRoot() {return getTimeline()?liveTranscript:null;}
+  function foreignTurnShell(node,ids,currentIds) {
+    const id=chatId(),oldScope=outgoingShellScopes.get(node);
+    const scopes=id?new Set([node,...node.querySelectorAll('['+MESSAGE_SCOPE_ATTR+']')]
+      .map(n=>n.getAttribute(MESSAGE_SCOPE_ATTR)).filter(Boolean)):new Set();
+    // Some shells carry their own conversation identity. Reject mismatched
+    // children even if the outer transcript has already changed its marker.
+    if(id&&[...scopes].some(scope=>scope!==id))return true;
+    if(ids.some(id=>currentIds.has(id)))return false;
+    const reliable=ids.filter(reliableDOMId);
+    if(reliable.length) {
+      if(!reliable.some(id=>foreignTurnIds.has(id)))return false;
+      // Copied/forked conversation histories may legitimately reuse IDs.
+      // Permit a fresh node carrying both matching scope markers, or API
+      // confirmation above; an old still-mounted shell remains quarantined.
+      return !(id&&scopes.has(id)&&timelineBindingState==='matched'&&(!oldScope||oldScope===currentScope));
+    }
+    return !!oldScope&&oldScope!==currentScope;
+  }
+  function conversationDOMReady() {
+    const root=getTranscriptRoot();
+    return !!root&&root===acceptedTranscript&&currentScope===conversationScope();
   }
   function normalizedText(element) {
     return (element?.innerText || element?.textContent || '').replace(/\s+/g, ' ').trim();
@@ -818,21 +932,26 @@
     return getMessageIdsInDOM(node)[0] || '';
   }
   function detectTurns() {
-    const timeline=getTimeline();
-    if (!timeline) return [];
-    const shells=[...timeline.querySelectorAll(SHELL_SELECTOR)];
+    const transcript=getTranscriptRoot();
+    foreignShellCount=0;
+    if (!transcript) return [];
+    const shells=[...transcript.querySelectorAll(SHELL_SELECTOR)];
     let nodes=shells.filter(isUserShell);
     if (!nodes.length) {
-      nodes=[...timeline.querySelectorAll(USER_SELECTOR+', [data-chatgpt-search-unit-key$=":assistant"]')]
-        .map(el => el.closest(SHELL_SELECTOR)||el);
+      nodes=[...transcript.querySelectorAll(USER_SELECTOR+', [data-chatgpt-search-unit-key$=":assistant"]')]
+        .map(el => el.closest(SHELL_SELECTOR)||el).filter(el=>transcript.contains(el));
     }
     const unique=[];
     for(const node of nodes) {
       if(unique.some(n => n===node || n.contains(node))) continue;
       unique.push(node);
     }
-    return unique.map((node,i)=>{
-      const ids = getMessageIdsInDOM(node);
+    const currentIds=foreignTurnIds.size?new Set(apiTurns.flatMap(turnIds)):new Set();
+    const candidates=unique.map(node=>({node,ids:getMessageIdsInDOM(node)})).filter(({node,ids})=>{
+      if(node.closest(TIMELINE_EXCLUDED)||foreignTurnShell(node,ids,currentIds)){foreignShellCount++;return false;}
+      return true;
+    });
+    return candidates.map(({node,ids},i)=>{
       const id = ids[0] || '';
       if (!id && !anonymousDOMKeys.has(node)) anonymousDOMKeys.set(node, `local-${++anonymousDOMSerial}`);
       const key = id || anonymousDOMKeys.get(node);
@@ -2267,7 +2386,7 @@
   }
   function archiveObserve(force=false) {
     if(!archiveReady||!archiveConfig?.enabled||!archiveGranted||archiveBlocked||
-       currentScope!==conversationScope()||host?.dataset.disabled==='true')return;
+       currentScope!==conversationScope()||!conversationDOMReady()||host?.dataset.disabled==='true')return;
     const id=archiveStableId(chatId());if(!id)return; // No shared or anonymous pages.
     if(archiveIsGenerating()) {
       archivePending.delete(id);archiveSignature='';
@@ -2366,6 +2485,7 @@
       indexedAPITurns: apiTurns.length, apiAssistantOnlyTurns: apiTurns.filter(t=>t.role==='assistant').length,
       displayedTurns: turns.length, displayedAssistantOnlyTurns: turns.filter(t=>t.role==='assistant').length,
       timelineFound: !!getTimeline(), sidebarFound: !!document.querySelector('[data-app-action-sidebar-scroll]'),
+      conversationBinding:{state:timelineBindingState,routeCurrent:currentScope===conversationScope(),domReady:conversationDOMReady(),excludedOldShells:foreignShellCount},
       turnKeyNodes: getTimeline()?.querySelectorAll('[data-turn-key]').length || 0,
       userBubbles: getTimeline()?.querySelectorAll('[data-user-message-bubble]').length || 0,
       attachedTurns: turns.filter(t => !!t.node?.isConnected).length,
@@ -2605,10 +2725,10 @@
     // This also works if API is unavailable, partial, or omits scheduled replies.
     annotateSpatialPositions(dom);
     const history=mergeIndexSequences(apiTurns, indexCatalog);
-    const merged=mergeIndexSequences(history,dom), timeline=getTimeline();
+    const merged=mergeIndexSequences(history,dom), mountedNodes=new Set(dom.map(t=>t.node));
     reconcileSpatialOrder(merged);
     reconcileVisibleOrder(merged,dom);
-    return merged.map(t=>({...t,node:t.node?.isConnected && timeline?.contains(t.node)?t.node:null}));
+    return merged.map(t=>({...t,node:t.node?.isConnected&&mountedNodes.has(t.node)?t.node:null}));
   }
   function acceptAPIIndex(result, complete) {
     if(complete) {
@@ -2636,9 +2756,10 @@
     } finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
   async function loadApiIndex(force=false) {
+    if(currentScope!==conversationScope()){scheduleUpdate();return;}
     const id=chatId();if(!id){apiStatus='非私人对话页面';return;}
     const key=`${location.origin}:${id}`;
-    if(apiPending && apiKey===key) return apiPending;
+    if(!force && apiPending && apiKey===key) return apiPending;
     if(!force && apiKey===key && (apiTurns.length || apiError) && (!apiRetryAt || Date.now()<apiRetryAt)) return;
     if(!force&&Date.now()<apiCooldownUntil)return;
     if(force)apiCooldownUntil=0;
@@ -2646,7 +2767,7 @@
     const generation=++fetchGeneration, scope=conversationScope();
     apiController?.abort();const controller=new AbortController();apiController=controller;
     apiStatus='正在读取历史索引';apiError='';apiPages=0;apiTruncated=false;
-    const stale=()=>generation!==fetchGeneration || scope!==conversationScope() || key!==apiKey;
+    const stale=()=>generation!==fetchGeneration || scope!==currentScope || scope!==conversationScope() || key!==apiKey;
     const publish=(result,complete=false)=>{
       if(stale() || !result.length) return;
       acceptAPIIndex(result,complete); update(true);
@@ -2696,6 +2817,7 @@
           publish(result,complete);
           if(!complete) throw new Error('备用接口亦未确认历史完整性');
         } catch(err) {
+          if(stale())return;
           publish(result,false);apiTruncated=true;
           throw new Error(`分页接口：${firstError.message}；备用接口：${err.message}`);
         }
@@ -2724,38 +2846,51 @@
   function isChatPage() { return CHAT_PATH.test(location.pathname); }
   function update(force = false) {
     runtimeMetrics.updates++;
-    lifecycle?.flush();
     if (!host?.isConnected) document.body?.appendChild(host);
     currentURL=location.href;
     if (currentScope !== conversationScope()) {
-      currentScope=conversationScope(); fetchGeneration++; jumpSerial++; seekingIndex = -1;
+      const nextScope=conversationScope();
+      rememberOutgoingTurns(nextScope);
+      // Reset before attaching observers or reading any DOM for the new route.
+      currentScope=nextScope; fetchGeneration++; jumpSerial++; seekingIndex = -1;
+      // Clear cross-conversation data before any UI work that could throw.
+      turns=[];indexCatalog=[];apiTurns=[];apiPending=null;apiKey='';
+      answerCache.clear();force=true;
       apiController?.abort();apiController=null;
       navigation.cancel('conversation');geometry.reset();orderEvidence.reset();contentTracker.reset();
-      liveTimeline=null;apiCooldownUntil=0;searchBodyMemo.clear();
+      apiCooldownUntil=0;searchBodyMemo.clear();
+      apiComplete=false;apiFailures=0;apiRetryAt=0;apiOutlineErrors=0;
+      resetExportState();
       if(shadow){shadow.getElementById('copyFallback').hidden=true;shadow.getElementById('copyText').value='';shadow.getElementById('mdActions').hidden=true;}
       resumePoint=readingStore.load(conversationScope());readingTouched=false;lastReadingPoint=null;
       clearTimeout(readingTimer);syncReadingButton();
-      resetExportState();
-      indexCatalog=[];apiComplete=false;apiFailures=0;apiRetryAt=0;apiOutlineErrors=0;
-      scanToken && (scanToken.cancelled=true);
+      if(scanToken)scanToken.cancelled=true;
+      scanToken=null;scanBusy=false;scanLastSteps=0;scanLastSeen=0;
+      if(shadow){const rebuild=shadow.getElementById('rebuildOrder');if(rebuild)rebuild.textContent='↕ 扫描校正排序';}
       totalOrderCorrections=0;lastOrderCheck={mountedCompared:0,corrected:false,corrections:0};
       totalSpatialCorrections=0;lastSpatialCheck={observed:0,corrected:false,corrections:0};
-      apiKey = ''; apiTurns = []; apiPending = null;
       apiStatus = '等待读取'; apiError = ''; apiPages = 0; apiTruncated=false;
       knownLabels.clear(); lastFingerprint = '';
-      pinned = false; togglePanel(false);
+      clearTimeout(hoverCloseTimer);preview.style.display='none';
+      // Keep a pinned directory open across sidebar navigation, but clear
+      // its content immediately. Do not leave old rows clickable.
+      if(!isChatPage()){pinned=false;togglePanel(false);}
+      list.replaceChildren();list.scrollTop=0;counter.textContent='0 轮';
       search.value = ''; lastSearch = '';
       returnPositions = []; updateReturnButton();
       mountedOnly = false; searchSelection = 0; filteredIndices = [];
       syncFilterButton();
-      activeIndex = 0; activeSectionKey=''; navigationTargets=[]; answerCache.clear(); loadOutlineState(); hintUntil=0;
+      activeIndex = 0; activeSectionKey=''; navigationTargets=[]; loadOutlineState(); hintUntil=0;
       clearTimeout(hintTimer);hintTimer=0;const hintEl=shadow?.getElementById('hint');if(hintEl)hintEl.hidden=true;
     }
+    // Re-select the real transcript, even if its old scroll container is
+    // still connected, and attach observers to the selected conversation.
+    if(lifecycle)lifecycle.flush();else getTimeline(true);
     host.dataset.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
     const dom = detectTurns();
     const enabled = (isChatPage() || dom.length > 0) && innerWidth >= CONFIG.minViewportWidth && isVisible;
     host.dataset.disabled = enabled ? 'false' : 'true';
-    if (!enabled) return;
+    if (!enabled) {acceptedTranscript=null;return;}
     const previousActive=turns[activeIndex];
     turns = mergeTurns(dom).map(enrichTurn);
     if(previousActive) {
@@ -2765,6 +2900,7 @@
     for(const turn of turns) {
       try { captureExportDOM(turn); } catch (_) { /* Export capture must not block the navigator. */ }
     }
+    acceptedTranscript=dom.length?getTranscriptRoot():null;
     indexCatalog=turns.map(metadataSnapshot);
     // Retain outlines, not detached DOM trees. The live turns array owns live nodes.
     for(const t of indexCatalog) if(t.answers.length) answerCache.set(t.key,t.answers);
@@ -2781,8 +2917,18 @@
     archiveObserve();
     if (chatId() && !apiPending && apiKey !== `${location.origin}:${chatId()}`) {
       // Read once per conversation, not on every DOM mutation.
-      setTimeout(() => loadApiIndex(), 150);
+      const expectedScope=currentScope;
+      setTimeout(()=>{if(currentScope===expectedScope&&conversationScope()===expectedScope)loadApiIndex();},150);
     }
+  }
+  function refreshDirectory() {
+    // Keep valid unmounted history for this conversation, but never reuse a
+    // cached DOM binding or parsing memo when the user asks to re-read.
+    apiFailures=0;apiRetryAt=0;apiCooldownUntil=0;
+    invalidateTimelineBinding();contentTracker.reset();exportDOMMemo=new WeakMap();
+    lastFingerprint='';
+    safeUpdate(true);
+    if(currentScope===conversationScope()&&chatId())void loadApiIndex(true);
   }
   function scheduleUpdate() {
     // Throttle instead of trailing-only debounce: streaming never starves indexing.
@@ -3032,7 +3178,7 @@
     });
     if(!filteredIndices.length) {
       const empty=document.createElement('div');empty.className='empty';
-      empty.textContent=mountedOnly?'没有已加载且匹配的轮次，可关闭「仅已加载」':'没有匹配的提问或章节标题';fragment.append(empty);
+      empty.textContent=!turns.length&&isChatPage()&&!conversationDOMReady()?'等待当前对话正文加载…':mountedOnly?'没有已加载且匹配的轮次，可关闭「仅已加载」':'没有匹配的提问或章节标题';fragment.append(empty);
     }
     list.replaceChildren(fragment);list.scrollTop=oldScroll;
     if(focusedId) [...list.querySelectorAll('[data-nav-id]')].find(el=>el.dataset.navId===focusedId)?.focus({preventScroll:true});
@@ -3182,17 +3328,22 @@
   }
 
   function findMountedTurn(turn) {
-    const timeline = getTimeline();
-    if (!timeline) return null;
-    if (turn.node?.isConnected && timeline.contains(turn.node)) return turn.node;
+    const timeline=getTranscriptRoot();
+    if(!timeline)return null;
+    const currentIds=foreignTurnIds.size?new Set(apiTurns.flatMap(turnIds)):new Set();
+    const usable=node=>node?.isConnected&&timeline.contains(node)&&
+      !node.closest(TIMELINE_EXCLUDED)&&!foreignTurnShell(node,getMessageIdsInDOM(node),currentIds);
+    if(usable(turn.node))return turn.node;
     // The archived real page uses the user message ID as the data-turn-key.
     const ids = (turn.ids?.length ? turn.ids : [turn.id || turn.key]).filter(Boolean);
     if (!ids.length) return null;
     for (const n of timeline.querySelectorAll('[data-turn-key]'))
-      if (ids.includes(n.getAttribute('data-turn-key'))) return n;
+      if (ids.includes(n.getAttribute('data-turn-key'))&&usable(n)) return n;
     for (const n of timeline.querySelectorAll('[data-chatgpt-search-message-ids]'))
-      if ((n.getAttribute('data-chatgpt-search-message-ids') || '').split(/\s+/).some(id=>ids.includes(id)))
-        return n.closest('[data-turn-key]') || n;
+      if ((n.getAttribute('data-chatgpt-search-message-ids') || '').split(/\s+/).some(id=>ids.includes(id))) {
+        const shell=n.closest('[data-turn-key]')||n;
+        if(usable(shell))return shell;
+      }
     return null;
   }
   function updateReturnButton() {
@@ -3367,7 +3518,7 @@
     const bodies=turns.filter(t=>!!cachedBodyText(t)).length;
     const positions=turns.filter(t=>geometry.get(t,turnIds)).length;
     const el=shadow.getElementById('coverage');if(!el)return;
-    el.textContent=`索引 ${turns.length} · 挂载 ${mounted} · 正文 ${bodies}/${turns.length} · ${apiComplete?'历史已确认':'历史未确认'}`;
+    el.textContent=!conversationDOMReady()&&!turns.length&&isChatPage()?'等待当前对话正文加载…':`索引 ${turns.length} · 挂载 ${mounted} · 正文 ${bodies}/${turns.length} · ${apiComplete?'历史已确认':'历史未确认'}`;
     el.title=`有效位置 ${positions}/${turns.length}。正文数量指至少取得部分正文，不保证每轮完整；正文搜索只覆盖缓存，不会自动扫描。`;
   }
   function openMarkdownActions(event,kind,turn,selection=null) {
@@ -3417,7 +3568,7 @@
     try {update(force);}catch(error){runtimeMetrics.errors++;console.warn('[Turn Navigator] update failed:',error);setHint('目录更新遇到错误，将在页面继续加载后重试。');}
   }
   function startLifecycle() {
-    let observed=null,stopped=false,interval;
+    let observed=null,observedTranscript=null,observedScope='',stopped=false,interval;
     const sizes=new WeakMap(),measured=new Set();
     const resize=new ResizeObserver(entries=>{
       let changed=false;
@@ -3437,9 +3588,11 @@
       return changed;
     }
     const bodyObserver=new MutationObserver(records=>{if(relevant(records))scheduleUpdate();});
-    function attach() {
-      const next=getTimeline();if(next===observed)return false;
-      bodyObserver.disconnect();resize.disconnect();measured.clear();observed=next;
+    function attach(force=false) {
+      const next=getTimeline(force),transcript=getTranscriptRoot(),scope=conversationScope();
+      if(next===observed&&transcript===observedTranscript&&scope===observedScope)return false;
+      bodyObserver.disconnect();resize.disconnect();measured.clear();
+      observed=next;observedTranscript=transcript;observedScope=scope;
       if(next) {
         bodyObserver.observe(next,{childList:true,subtree:true,characterData:true,attributes:true,
           attributeFilter:['data-turn','data-role','data-turn-key','data-user-message-bubble','data-message-author-role',
@@ -3448,28 +3601,46 @@
             'data-chatgpt-mermaid-preview','data-code-block-preview-pane','data-code-block-source','data-mermaid-source','data-diagram-source','data-mermaid-render-status','data-client-defined-widget',
             'data-final-response','data-chatgpt-assistant-response','data-content-search-unit-key','data-chatgpt-search-unit-key',
             'data-message-id','data-message-uuid','data-chatgpt-selection-message-id','data-dil-message-id','data-dil-source-message-id',
-            'data-message-channel','data-channel','data-markdown-text-style','data-d-component','data-d-tabular-nums','hidden','aria-hidden','inert']});
+            'data-message-channel','data-channel','data-markdown-text-style','data-d-component','data-d-tabular-nums','hidden','aria-hidden','inert',
+            'data-chatgpt-conversation-selection-target','data-chatgpt-selection-conversation-id']});
         resize.observe(next);
       }
       geometry.invalidate('timeline replaced');return true;
     }
+    const routeChanged=()=>{
+      if(stopped)return;
+      if(currentScope!==conversationScope())safeUpdate(true);
+      else scheduleUpdate();
+    };
     const rootObserver=new MutationObserver(records=>{
-      const changed=attach();
-      if(changed||records.some(r=>!observed?.contains(r.target)&&r.target!==host&&!host?.contains(r.target)&&
-        !(r.target.nodeType===1?r.target:r.target.parentElement)?.closest?.('[data-app-action-sidebar-scroll]')))scheduleUpdate();
+      if(currentScope!==conversationScope()){routeChanged();return;}
+      const outside=records.some(r=>!observed?.contains(r.target)&&r.target!==host&&!host?.contains(r.target)&&
+        !(r.target.nodeType===1?r.target:r.target.parentElement)?.closest?.('[data-app-action-sidebar-scroll]'));
+      const changed=attach(outside||records.some(r=>r.type==='attributes'&&r.attributeName==='data-chatgpt-conversation-selection-target'));
+      if(changed||outside)scheduleUpdate();
     });
-    rootObserver.observe(document.documentElement,{childList:true,subtree:true});attach();
+    rootObserver.observe(document.documentElement,{childList:true,subtree:true,attributes:true,
+      attributeFilter:['data-chatgpt-conversation-selection-target','data-chatgpt-selection-conversation-id','hidden','aria-hidden','inert']});
+    window.addEventListener('popstate',routeChanged);
+    // Chromium's Navigation API also reports pushState/replaceState without
+    // modifying the page's history methods. Polling remains the fallback.
+    window.navigation?.addEventListener('currententrychange',routeChanged);
+    attach(true);
     interval=setInterval(()=>{
       if(stopped)return;
-      if(location.href!==currentURL||attach())scheduleUpdate();
+      if(currentScope!==conversationScope()){routeChanged();return;}
+      if(location.href!==currentURL||attach(true)||(!document.hidden&&isChatPage()&&!conversationDOMReady()))scheduleUpdate();
       if(!document.hidden&&!apiPending&&apiRetryAt&&Date.now()>=apiRetryAt)loadApiIndex();
       archiveObserve();
     },1200);
     return {
-      flush(){if(stopped)return;rootObserver.takeRecords();attach();relevant(bodyObserver.takeRecords());
+      flush(){if(stopped)return;rootObserver.takeRecords();relevant(bodyObserver.takeRecords());attach(true);
         for(const t of measured)if(!t.isConnected||!observed?.contains(t)){resize.unobserve(t);measured.delete(t);}
         for(const t of getTimeline()?.querySelectorAll('[data-measured-turn]')||[])if(!measured.has(t)){measured.add(t);resize.observe(t);}},
-      stop(){stopped=true;rootObserver.disconnect();bodyObserver.disconnect();resize.disconnect();clearInterval(interval);clearTimeout(updateTimer);updateTimer=0;}
+      stop(){stopped=true;rootObserver.disconnect();bodyObserver.disconnect();resize.disconnect();clearInterval(interval);clearTimeout(updateTimer);updateTimer=0;
+        window.removeEventListener('popstate',routeChanged);
+        window.navigation?.removeEventListener('currententrychange',routeChanged);
+      }
     };
   }
 

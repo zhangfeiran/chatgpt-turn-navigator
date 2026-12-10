@@ -1,20 +1,134 @@
   const SHELL_SELECTOR = '[data-turn-key], [data-testid^="conversation-turn-"], [data-turn-id][data-turn]';
   const USER_SELECTOR = '[data-user-message-bubble="true"], [data-message-author-role="user"], [data-role="user"], [data-message-author="user"], [data-testid="user-message"]';
   const ASSISTANT_SELECTOR = '[data-message-author-role="assistant"], [data-role="assistant"]';
-  function getTimeline() {
-    // NEVER select an arbitrary overflow-y-auto: the first matching node is the sidebar.
-    if(liveTimeline?.isConnected) return liveTimeline;
-    const exact = document.querySelector('[data-app-action-timeline-scroll]');
-    if (exact) return (liveTimeline=exact);
-    const named = document.querySelector('.thread-scroll-container, [data-testid="conversation-scroll-container"]');
-    if (named && !named.closest('nav, aside, [data-app-action-sidebar-scroll]')) return (liveTimeline=named);
-    const target = document.querySelector('[data-thread-find-target="conversation"]');
-    for(let p=target?.parentElement;p;p=p.parentElement) {
-      if (p.closest('nav, aside, [data-app-action-sidebar-scroll]')) return null;
-      const css=getComputedStyle(p);
-      if (/(auto|scroll)/.test(css.overflowY) && p.scrollHeight>p.clientHeight) return (liveTimeline=p);
+  const TIMELINE_SELECTOR='[data-app-action-timeline-scroll],.thread-scroll-container,[data-testid="conversation-scroll-container"]';
+  const TRANSCRIPT_SCOPE_ATTR='data-chatgpt-conversation-selection-target';
+  const TRANSCRIPT_SCOPE_SELECTOR='['+TRANSCRIPT_SCOPE_ATTR+']';
+  const MESSAGE_SCOPE_ATTR='data-chatgpt-selection-conversation-id';
+  const TIMELINE_EXCLUDED='nav,aside,[data-app-action-sidebar-scroll],[hidden],[aria-hidden="true"],[inert]';
+  let liveTranscript=null,liveTimelineScope='',timelineBindingState='unbound',acceptedTranscript=null;
+  const outgoingScopeIds=new Map(),outgoingShellScopes=new WeakMap();
+  let foreignTurnIds=new Set(),foreignShellCount=0;
+  function reliableDOMId(id) {
+    return typeof id==='string'&&!!id&&!/^(?:local-\d+|anon-\d+|fallback-turn-\d+|true|false)$/i.test(id);
+  }
+  function invalidateTimelineBinding() {
+    liveTimeline=null;liveTranscript=null;liveTimelineScope='';timelineBindingState='unbound';acceptedTranscript=null;
+  }
+  function rememberOutgoingTurns(nextScope) {
+    // Use the previous *accepted* inventory, never the DOM after URL changes.
+    // A draft/new-chat page can acquire its first /c/ ID without replacing
+    // its messages. Only a previously identified conversation is foreign.
+    if(CHAT_PATH.test(new URL(currentScope).pathname)) {
+      const ids=new Set(turns.flatMap(turnIds).filter(reliableDOMId));
+      if(ids.size)outgoingScopeIds.set(currentScope,ids);
+      for(const t of turns)if(t.node)outgoingShellScopes.set(t.node,currentScope);
+    }
+    outgoingScopeIds.delete(nextScope);
+    while(outgoingScopeIds.size>6)outgoingScopeIds.delete(outgoingScopeIds.keys().next().value);
+    foreignTurnIds=new Set([...outgoingScopeIds.values()].flatMap(s=>[...s]));
+    foreignShellCount=0;invalidateTimelineBinding();
+  }
+  function visibleTimelineCandidate(node,requireBox=true) {
+    if(!node?.isConnected||node.closest(TIMELINE_EXCLUDED))return false;
+    for(let el=node;el;el=el.parentElement) {
+      const css=getComputedStyle(el);
+      if(css.display==='none'||css.visibility==='hidden'||css.visibility==='collapse'||css.contentVisibility==='hidden')return false;
+    }
+    if(!requireBox)return true;
+    const box=node.getBoundingClientRect();
+    return box.width>0&&box.height>0;
+  }
+  function timelineForTranscript(root) {
+    const exact=root.closest(TIMELINE_SELECTOR);
+    if(exact&&visibleTimelineCandidate(exact))return exact;
+    for(let el=root.parentElement;el;el=el.parentElement) {
+      if(el.closest(TIMELINE_EXCLUDED))break;
+      if(/^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)&&visibleTimelineCandidate(el))return el;
     }
     return null;
+  }
+  function chooseTimelineBinding(id) {
+    // Modern pages expose the conversation ID on the actual transcript, not
+    // on the reusable scrolling container. Never read a mismatched transcript.
+    const marked=[];
+    for(const root of document.querySelectorAll(TRANSCRIPT_SCOPE_SELECTOR)) {
+      if(!visibleTimelineCandidate(root,false))continue;
+      const timeline=timelineForTranscript(root);
+      if(timeline)marked.push({root,timeline,id:root.getAttribute(TRANSCRIPT_SCOPE_ATTR)});
+    }
+    if(marked.length) {
+      const matching=id?marked.filter(m=>m.id===id):marked;
+      if(!matching.length)return {state:'waiting-scope'};
+      // Prefer the current matching transcript when equivalent candidates
+      // coexist, then the primary document region and the larger viewport.
+      const score=m=>(m.root===liveTranscript?1e12:0)+(m.timeline.closest('main')?1e9:0)+m.timeline.clientWidth*m.timeline.clientHeight;
+      matching.sort((a,b)=>score(b)-score(a));
+      return {...matching[0],state:id?'matched':'unverified'};
+    }
+    // Compatibility for older layouts without a conversation scope marker.
+    // Exclude hosts containing hidden marked transcripts, rather than reading
+    // their old message shells through a generic fallback.
+    const candidates=[...document.querySelectorAll(TIMELINE_SELECTOR)].filter(n=>
+      visibleTimelineCandidate(n)&&!n.querySelector(TRANSCRIPT_SCOPE_SELECTOR)&&!n.matches(TRANSCRIPT_SCOPE_SELECTOR));
+    for(const root of document.querySelectorAll('[data-thread-find-target="conversation"]')) {
+      if(!visibleTimelineCandidate(root,false)||root.closest(TRANSCRIPT_SCOPE_SELECTOR))continue;
+      const timeline=timelineForTranscript(root);
+      if(timeline&&!timeline.querySelector(TRANSCRIPT_SCOPE_SELECTOR)&&!candidates.includes(timeline))candidates.push(timeline);
+    }
+    if(!candidates.length)return {state:'waiting-dom'};
+    // If two legacy hosts are simultaneously visible, there is no reliable
+    // conversation identity. Do not arbitrarily adopt the first old host.
+    const primary=candidates.filter(n=>n.closest('main'));
+    const pool=primary.length?primary:candidates;
+    const outer=pool.filter(n=>!pool.some(p=>p!==n&&p.contains(n)));
+    if(outer.length!==1)return {state:'ambiguous'};
+    const timeline=outer[0];
+    const roots=[...timeline.querySelectorAll('[data-thread-find-target="conversation"]')].filter(n=>visibleTimelineCandidate(n,false));
+    if(roots.length>1)return {state:'ambiguous'};
+    return {timeline,root:roots[0]||timeline,state:'unverified'};
+  }
+  function getTimeline(force=false) {
+    const scope=conversationScope();
+    // Route events may arrive between two normal update ticks. Old bindings
+    // are never returned to navigation, capture or export in that interval.
+    if(scope!==currentScope)return null;
+    const id=chatId();
+    if(!force&&liveTimelineScope===scope) {
+      if(!liveTimeline)return null;
+      if(liveTimeline.isConnected&&liveTranscript?.isConnected&&liveTimeline.contains(liveTranscript)&&
+         !liveTranscript.closest(TIMELINE_EXCLUDED)&&
+         (!id||(timelineBindingState!=='matched'&&!liveTranscript.hasAttribute(TRANSCRIPT_SCOPE_ATTR))||
+          liveTranscript.getAttribute(TRANSCRIPT_SCOPE_ATTR)===id))return liveTimeline;
+    }
+    const next=chooseTimelineBinding(id);
+    if(next.root!==liveTranscript)acceptedTranscript=null;
+    liveTimeline=next.timeline||null;liveTranscript=next.root||null;
+    liveTimelineScope=scope;timelineBindingState=next.state;
+    return liveTimeline;
+  }
+  function getTranscriptRoot() {return getTimeline()?liveTranscript:null;}
+  function foreignTurnShell(node,ids,currentIds) {
+    const id=chatId(),oldScope=outgoingShellScopes.get(node);
+    const scopes=id?new Set([node,...node.querySelectorAll('['+MESSAGE_SCOPE_ATTR+']')]
+      .map(n=>n.getAttribute(MESSAGE_SCOPE_ATTR)).filter(Boolean)):new Set();
+    // Some shells carry their own conversation identity. Reject mismatched
+    // children even if the outer transcript has already changed its marker.
+    if(id&&[...scopes].some(scope=>scope!==id))return true;
+    if(ids.some(id=>currentIds.has(id)))return false;
+    const reliable=ids.filter(reliableDOMId);
+    if(reliable.length) {
+      if(!reliable.some(id=>foreignTurnIds.has(id)))return false;
+      // Copied/forked conversation histories may legitimately reuse IDs.
+      // Permit a fresh node carrying both matching scope markers, or API
+      // confirmation above; an old still-mounted shell remains quarantined.
+      return !(id&&scopes.has(id)&&timelineBindingState==='matched'&&(!oldScope||oldScope===currentScope));
+    }
+    return !!oldScope&&oldScope!==currentScope;
+  }
+  function conversationDOMReady() {
+    const root=getTranscriptRoot();
+    return !!root&&root===acceptedTranscript&&currentScope===conversationScope();
   }
   function normalizedText(element) {
     return (element?.innerText || element?.textContent || '').replace(/\s+/g, ' ').trim();
@@ -79,21 +193,26 @@
     return getMessageIdsInDOM(node)[0] || '';
   }
   function detectTurns() {
-    const timeline=getTimeline();
-    if (!timeline) return [];
-    const shells=[...timeline.querySelectorAll(SHELL_SELECTOR)];
+    const transcript=getTranscriptRoot();
+    foreignShellCount=0;
+    if (!transcript) return [];
+    const shells=[...transcript.querySelectorAll(SHELL_SELECTOR)];
     let nodes=shells.filter(isUserShell);
     if (!nodes.length) {
-      nodes=[...timeline.querySelectorAll(USER_SELECTOR+', [data-chatgpt-search-unit-key$=":assistant"]')]
-        .map(el => el.closest(SHELL_SELECTOR)||el);
+      nodes=[...transcript.querySelectorAll(USER_SELECTOR+', [data-chatgpt-search-unit-key$=":assistant"]')]
+        .map(el => el.closest(SHELL_SELECTOR)||el).filter(el=>transcript.contains(el));
     }
     const unique=[];
     for(const node of nodes) {
       if(unique.some(n => n===node || n.contains(node))) continue;
       unique.push(node);
     }
-    return unique.map((node,i)=>{
-      const ids = getMessageIdsInDOM(node);
+    const currentIds=foreignTurnIds.size?new Set(apiTurns.flatMap(turnIds)):new Set();
+    const candidates=unique.map(node=>({node,ids:getMessageIdsInDOM(node)})).filter(({node,ids})=>{
+      if(node.closest(TIMELINE_EXCLUDED)||foreignTurnShell(node,ids,currentIds)){foreignShellCount++;return false;}
+      return true;
+    });
+    return candidates.map(({node,ids},i)=>{
       const id = ids[0] || '';
       if (!id && !anonymousDOMKeys.has(node)) anonymousDOMKeys.set(node, `local-${++anonymousDOMSerial}`);
       const key = id || anonymousDOMKeys.get(node);

@@ -201,7 +201,7 @@
   }
   function archiveObserve(force=false) {
     if(!archiveReady||!archiveConfig?.enabled||!archiveGranted||archiveBlocked||
-       currentScope!==conversationScope()||host?.dataset.disabled==='true')return;
+       currentScope!==conversationScope()||!conversationDOMReady()||host?.dataset.disabled==='true')return;
     const id=archiveStableId(chatId());if(!id)return; // No shared or anonymous pages.
     if(archiveIsGenerating()) {
       archivePending.delete(id);archiveSignature='';

@@ -12,9 +12,10 @@
     } finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
   async function loadApiIndex(force=false) {
+    if(currentScope!==conversationScope()){scheduleUpdate();return;}
     const id=chatId();if(!id){apiStatus='非私人对话页面';return;}
     const key=`${location.origin}:${id}`;
-    if(apiPending && apiKey===key) return apiPending;
+    if(!force && apiPending && apiKey===key) return apiPending;
     if(!force && apiKey===key && (apiTurns.length || apiError) && (!apiRetryAt || Date.now()<apiRetryAt)) return;
     if(!force&&Date.now()<apiCooldownUntil)return;
     if(force)apiCooldownUntil=0;
@@ -22,7 +23,7 @@
     const generation=++fetchGeneration, scope=conversationScope();
     apiController?.abort();const controller=new AbortController();apiController=controller;
     apiStatus='正在读取历史索引';apiError='';apiPages=0;apiTruncated=false;
-    const stale=()=>generation!==fetchGeneration || scope!==conversationScope() || key!==apiKey;
+    const stale=()=>generation!==fetchGeneration || scope!==currentScope || scope!==conversationScope() || key!==apiKey;
     const publish=(result,complete=false)=>{
       if(stale() || !result.length) return;
       acceptAPIIndex(result,complete); update(true);
@@ -72,6 +73,7 @@
           publish(result,complete);
           if(!complete) throw new Error('备用接口亦未确认历史完整性');
         } catch(err) {
+          if(stale())return;
           publish(result,false);apiTruncated=true;
           throw new Error(`分页接口：${firstError.message}；备用接口：${err.message}`);
         }

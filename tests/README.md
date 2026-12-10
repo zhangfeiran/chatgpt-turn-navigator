@@ -37,3 +37,7 @@ Run `node tests/test_local_archive.mjs` and `node tests/test_rail_footer.mjs`. T
 ## Reply and heading regressions
 
 Run `node tests/test_answer_inventory.mjs` for dependency-free reconciliation/export checks. Run `python tests/test_answer_filter.py` for offline Chromium streaming transitions, grid metric filtering, and real multi-reply preservation. All committed fixtures are synthetic; private saved pages are excluded.
+
+## SPA conversation switching
+
+Run `python tests/test_spa_switch.py` with Playwright and Chromium. Uses synthetic route, storage and network fixtures to exercise delayed DOM replacement, reused or multiple scroll hosts, manual refresh, old API responses, legacy layouts and first chat ID assignment. The local archive logic test also verifies the current-transcript readiness gate.

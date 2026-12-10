@@ -67,7 +67,7 @@
     const bodies=turns.filter(t=>!!cachedBodyText(t)).length;
     const positions=turns.filter(t=>geometry.get(t,turnIds)).length;
     const el=shadow.getElementById('coverage');if(!el)return;
-    el.textContent=`索引 ${turns.length} · 挂载 ${mounted} · 正文 ${bodies}/${turns.length} · ${apiComplete?'历史已确认':'历史未确认'}`;
+    el.textContent=!conversationDOMReady()&&!turns.length&&isChatPage()?'等待当前对话正文加载…':`索引 ${turns.length} · 挂载 ${mounted} · 正文 ${bodies}/${turns.length} · ${apiComplete?'历史已确认':'历史未确认'}`;
     el.title=`有效位置 ${positions}/${turns.length}。正文数量指至少取得部分正文，不保证每轮完整；正文搜索只覆盖缓存，不会自动扫描。`;
   }
   function openMarkdownActions(event,kind,turn,selection=null) {

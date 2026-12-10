@@ -85,17 +85,22 @@
   }
 
   function findMountedTurn(turn) {
-    const timeline = getTimeline();
-    if (!timeline) return null;
-    if (turn.node?.isConnected && timeline.contains(turn.node)) return turn.node;
+    const timeline=getTranscriptRoot();
+    if(!timeline)return null;
+    const currentIds=foreignTurnIds.size?new Set(apiTurns.flatMap(turnIds)):new Set();
+    const usable=node=>node?.isConnected&&timeline.contains(node)&&
+      !node.closest(TIMELINE_EXCLUDED)&&!foreignTurnShell(node,getMessageIdsInDOM(node),currentIds);
+    if(usable(turn.node))return turn.node;
     // The archived real page uses the user message ID as the data-turn-key.
     const ids = (turn.ids?.length ? turn.ids : [turn.id || turn.key]).filter(Boolean);
     if (!ids.length) return null;
     for (const n of timeline.querySelectorAll('[data-turn-key]'))
-      if (ids.includes(n.getAttribute('data-turn-key'))) return n;
+      if (ids.includes(n.getAttribute('data-turn-key'))&&usable(n)) return n;
     for (const n of timeline.querySelectorAll('[data-chatgpt-search-message-ids]'))
-      if ((n.getAttribute('data-chatgpt-search-message-ids') || '').split(/\s+/).some(id=>ids.includes(id)))
-        return n.closest('[data-turn-key]') || n;
+      if ((n.getAttribute('data-chatgpt-search-message-ids') || '').split(/\s+/).some(id=>ids.includes(id))) {
+        const shell=n.closest('[data-turn-key]')||n;
+        if(usable(shell))return shell;
+      }
     return null;
   }
   function updateReturnButton() {
