@@ -45,3 +45,7 @@ Run `python tests/test_spa_switch.py` with Playwright and Chromium. Uses synthet
 ## Native Save As workflow
 
 Run `node tests/test_save_picker.mjs`. Executes the actual export workflow against simulated file-picker and writable-handle interfaces, checking synchronous picker invocation, saved preference, filename, all/Q&A/answer scopes, cancellation, permission/write failure, direct fallback, copy and conversation-switch abort. It does not automate the operating system's native save dialog or real disk writes.
+
+## Right-edge scrollbar clearance
+
+Run `node tests/test_right_inset.mjs` for simulated scrollbar geometry, saved layout preferences, width clamping, automatic refresh and shared CSS inset wiring. These checks do not replace testing the complete userscript on a live ChatGPT page.

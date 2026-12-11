@@ -136,3 +136,10 @@
 - Open the picker before asynchronous history retrieval, use fixed UTC+08:00 filename prefixes and respect user-selected names.
 - Preserve copy and silent local archive behavior; distinguish cancellation, unsupported API and write failures; abort pending export writes on conversation switches.
 - Add dependency-free regression tests for picker order, settings, error paths and scope isolation.
+
+## v2.0.6 — Adaptive right-edge scrollbar clearance
+
+- Default to a shared automatic right inset for the launcher, rail, panel and preview, accounting for measured native scrollbar gutters near the right edge.
+- Add persistent manual 0–40px spacing and restore auto mode on reset; preserve vertical movement, bottom-left resize and preferred dimensions.
+- Recalculate on route/layout changes and periodic checks; keep floating menus within the available viewport without altering page scroll styles.
+- Add dependency-free geometry, preference and CSS wiring regressions.

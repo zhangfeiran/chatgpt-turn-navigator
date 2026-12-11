@@ -52,11 +52,12 @@
 
   // v1.7 uses a new layout key so the requested defaults apply on upgrade.
   // Preferred dimensions are stored separately from the viewport-fitted size.
-  const defaultLayout = () => ({ y: Math.round(innerHeight*.05), yPct:5, w:360, h:950 });
+  const defaultLayout = () => ({ y: Math.round(innerHeight*.05), yPct:5, w:360, h:950, rightMode:'auto', rightGap:20 });
   let layout=defaultLayout(), effectiveLayout={...layout};
   try {
     const saved=JSON.parse(localStorage.getItem(CONFIG.layoutKey)||'{}');
-    for(const k of ['y','yPct','w','h']) if(typeof saved[k]==='number' && Number.isFinite(saved[k])) layout[k]=saved[k];
+    for(const k of ['y','yPct','w','h','rightGap']) if(typeof saved[k]==='number' && Number.isFinite(saved[k])) layout[k]=saved[k];
+    if(saved.rightMode==='auto'||saved.rightMode==='manual')layout.rightMode=saved.rightMode;
   } catch (_) {}
 
   try { isVisible = localStorage.getItem(CONFIG.storageKey) !== '0'; } catch (_) {}

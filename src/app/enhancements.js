@@ -78,7 +78,7 @@
       b.disabled=exportBusy;b.dataset.exportAction=kind;
       b.addEventListener('click',()=>{menu.hidden=true;exportMarkdown(kind,identity,selection,delivery);});menu.append(b);
     }
-    const r=event.currentTarget.getBoundingClientRect();menu.style.left=`${clamp(r.right-200,8,innerWidth-208)}px`;
+    const r=event.currentTarget.getBoundingClientRect();menu.style.left=`${clamp(r.right-200,8,Math.max(8,(document.documentElement.clientWidth||innerWidth)-effectiveLayout.right-208))}px`;
     menu.style.top=`${clamp(r.bottom+3,8,innerHeight-100)}px`;menu.hidden=false;menu.querySelector('button')?.focus({preventScroll:true});
   }
   async function copyMarkdownText(text) {

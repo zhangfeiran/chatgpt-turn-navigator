@@ -39,6 +39,10 @@ Manual exports default to the browser's native `showSaveFilePicker()` where supp
 
 The picker opens directly from the click, before asynchronous history retrieval. Canceling does not trigger a second download. Unsupported browsers fall back to regular downloads with feedback; permission or write errors do not silently download. Conversation changes abort uncommitted writes. A browser may have created an empty file when selecting a destination before a later failure; the script does not delete it. Partial-content notices remain in the Markdown and feedback without changing the user-selected filename. Whole-chat, Q/A, and answer-only downloads share this behavior; Shift-click on footer download buttons copies instead. Local auto-archive behavior remains unchanged.
 
+## v2.0.6 automatic scrollbar clearance
+
+The launcher, rail, expanded directory and hover preview share an adaptive right inset, at least 18 CSS pixels in auto mode. It measures the viewport and near-edge transcript scrollbar, recalculating on conversation changes, resizing and scrollbar changes, without modifying the native page layout. Settings provide an automatic mode and a persistent manual 0–40px gap; 0 restores the former flush-right layout. Reset layout restores auto mode. Interior scrollbars far from the right edge are not followed. Narrow viewports temporarily constrain panel width without overwriting the preferred size.
+
 ## Features
 
 - Navigate conversation turns, including scheduled assistant-only replies.
@@ -48,7 +52,7 @@ The picker opens directly from the click, before asynchronous history retrieval.
 - Search questions and answer headings, or search the currently cached answer text.
 - Export or copy a full conversation, a single Q/A turn, or a single answer as Markdown.
 - Restore a previously saved reading point on demand.
-- Keep the sidebar fixed to the right edge, move it vertically, and resize from its bottom-left corner.
+- Keep the sidebar anchored at its configured right inset, move it vertically, and resize from its bottom-left corner.
 
 ## Install
 

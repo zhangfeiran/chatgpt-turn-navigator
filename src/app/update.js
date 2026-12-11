@@ -41,6 +41,7 @@
     // Re-select the real transcript, even if its old scroll container is
     // still connected, and attach observers to the selected conversation.
     if(lifecycle)lifecycle.flush();else getTimeline(true);
+    refreshRightInset();
     host.dataset.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
     const dom = detectTurns();
     const enabled = (isChatPage() || dom.length > 0) && innerWidth >= CONFIG.minViewportWidth && isVisible;

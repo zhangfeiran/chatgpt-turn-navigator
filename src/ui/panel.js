@@ -26,8 +26,12 @@
           <label>上下 <input id="layoutY" type="range" min="0" max="80" step="1"><output id="valY"></output></label>
           <label>宽度 <input id="layoutW" type="range" min="285" max="650" step="5"><output id="valW"></output></label>
           <label>高度 <input id="layoutH" type="range" min="260" max="1100" step="10"><output id="valH"></output></label>
+          <label>右侧 <select id="layoutRightMode" aria-label="右侧滚动条避让方式">
+            <option value="auto">自动避让</option><option value="manual">手动间距</option>
+          </select><output id="valRight" title="当前生效的右侧留白"></output></label>
+          <label id="layoutRightManual" hidden>间距 <input id="layoutRightGap" aria-label="手动右侧间距" type="range" min="0" max="40" step="1"><output id="valRightGap"></output></label>
           <span class="drag-hint">悬停临时展开 · 点击刻度或目录任意位置后固定 · × 关闭</span>
-          <span class="drag-hint">右侧固定 · 标题栏上下移动 · 左下角调整宽高 · 自动记忆</span>
+          <span class="drag-hint">右侧留白避让 · 标题栏上下移动 · 左下角调整宽高 · 自动记忆</span>
           <span class="drag-hint">Alt+Shift+F 搜索 · Alt+Shift+J 显示/隐藏 · Alt+Shift+↑↓ 切换</span>
           <div class="setting-actions"><button type="button" id="rebuildOrder" title="历史接口返回 404 时，依次扫描正文并按实际位置重建顺序；扫描完成后恢复阅读位置">↕ 扫描校正排序</button><button type="button" id="diagnose" title="只复制节点数量，不包含聊天内容">复制诊断</button>
             <button type="button" id="resetLayout">恢复默认布局</button><button type="button" id="clearReading">清除阅读记录</button></div>
@@ -191,7 +195,7 @@
     });
     resizeHandle.addEventListener('pointermove', e => {
       if (!resize || e.pointerId !== resize.id) return;
-      layout.w = resize.w + resize.x - e.clientX; // Left edge moves; RIGHT edge stays at 0.
+      layout.w = resize.w + resize.x - e.clientX; // Left edge moves; right inset stays anchored.
       layout.h = resize.h + e.clientY - resize.y; // Top edge stays in place.
       updateLayoutPosition();
     });
@@ -206,6 +210,14 @@
         updateLayoutPosition(); saveLayout();
       });
     }
+    shadow.getElementById('layoutRightMode').addEventListener('change',e=>{
+      layout.rightMode=e.target.value==='manual'?'manual':'auto';
+      updateLayoutPosition();saveLayout();
+    });
+    shadow.getElementById('layoutRightGap').addEventListener('input',e=>{
+      layout.rightGap=clamp(Number(e.target.value)||0,0,40);
+      updateLayoutPosition();saveLayout();
+    });
     track.addEventListener('click', event => jumpRailPosition(pointerRailFraction(event)));
     track.addEventListener('keydown', event => {
       if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
@@ -250,20 +262,61 @@
   function saveLayout() {
     try { localStorage.setItem(CONFIG.layoutKey, JSON.stringify(layout)); } catch (_) {}
   }
+  // Use CSS pixels and the fixed-position viewport, not physical screen pixels.
+  // A zero measured gutter may be an overlay scrollbar (Windows/macOS).
+  let layoutViewportWidth=0;
+  function layoutRightMetrics(scroller=getTimeline()) {
+    const viewportWidth=document.documentElement.clientWidth||innerWidth;
+    const rootGutter=Math.max(0,innerWidth-viewportWidth);
+    let autoInset=Math.max(18,Math.ceil(rootGutter+4)),timelineGutter=0;
+    if(scroller?.isConnected&&scroller.offsetWidth>0) {
+      const css=getComputedStyle(scroller),rect=scroller.getBoundingClientRect();
+      const borderRight=parseFloat(css.borderRightWidth)||0;
+      const scale=rect.width/scroller.offsetWidth;
+      // clientLeft includes a left-side scrollbar in RTL layouts.
+      timelineGutter=Math.max(0,(scroller.offsetWidth-scroller.clientWidth-scroller.clientLeft-borderRight)*scale);
+      const edgeDistance=Math.max(0,viewportWidth-rect.right);
+      // Only avoid the actual right-edge timeline scrollbar, not a distant
+      // interior divider when a separate side panel is open.
+      if(rect.width>0&&rect.height>0&&edgeDistance<=48&&
+         (scroller.scrollHeight>scroller.clientHeight+1||timelineGutter>0||css.overflowY==='scroll')) {
+        autoInset=Math.max(autoInset,Math.ceil(edgeDistance+Math.max(18,timelineGutter+borderRight*scale+4)));
+      }
+    }
+    const requested=layout.rightMode==='manual'?clamp(Number(layout.rightGap)||0,0,40):autoInset;
+    const right=clamp(Math.ceil(requested),0,Math.max(0,viewportWidth-108));
+    return {viewportWidth,right,autoInset,rootGutter,timelineGutter:Math.round(timelineGutter*100)/100};
+  }
+  function refreshRightInset() {
+    if(!panel)return;
+    const metrics=layoutRightMetrics();
+    if(metrics.right!==effectiveLayout.right||metrics.viewportWidth!==layoutViewportWidth)
+      updateLayoutPosition(metrics);
+  }
   function initializeLayout() { updateLayoutPosition(); }
-  function updateLayoutPosition() {
+  function updateLayoutPosition(metrics=layoutRightMetrics()) {
     if(!panel) return;
     const margin=Math.max(8,innerHeight*.05), minH=Math.min(240,Math.max(100,innerHeight-2*margin));
     layout.w=clamp(layout.w,285,650); layout.h=clamp(layout.h,240,CONFIG.maxPanelHeight);
+    layout.rightMode=layout.rightMode==='manual'?'manual':'auto';
+    layout.rightGap=clamp(Number(layout.rightGap)||0,0,40);
     const y=clamp(innerHeight*(layout.yPct??5)/100,margin,Math.max(margin,innerHeight-margin-minH));
     const h=Math.min(layout.h,Math.max(minH,innerHeight-y-margin));
-    const width=Math.min(layout.w,Math.max(100,innerWidth-8));
-    layout.y=y;
-    effectiveLayout={right:0,y,w:width,h};
-    Object.assign(panel.style,{right:'0px',left:'auto',top:`${y}px`,width:`${width}px`,height:`${h}px`,minWidth:`${Math.min(285,width)}px`});
-    shadow.getElementById('launcher').style.top=`${y}px`;
+    const right=metrics.right,viewportWidth=metrics.viewportWidth;
+    const width=Math.min(layout.w,Math.max(100,viewportWidth-right-8));
+    layout.y=y;layoutViewportWidth=viewportWidth;
+    effectiveLayout={right,y,w:width,h};
+    // The launcher, rail, preview and panel all inherit one CSS variable.
+    const inset=right+'px';
+    if(host.style.getPropertyValue('--tn-right-inset')!==inset) {
+      host.style.setProperty('--tn-right-inset',inset);
+      // Close a floating action menu rather than leave it at its old anchor.
+      const menu=shadow.getElementById('mdActions');if(menu)menu.hidden=true;
+    }
+    Object.assign(panel.style,{left:'auto',top:y+'px',width:width+'px',height:h+'px',minWidth:Math.min(285,width)+'px'});
+    shadow.getElementById('launcher').style.top=y+'px';
     const railTop=Math.min(innerHeight-margin-100,y+43);
-    rail.style.top=`${railTop}px`;rail.style.height=`${Math.max(100,Math.min(h-43,innerHeight-railTop-margin))}px`;
+    rail.style.top=railTop+'px';rail.style.height=Math.max(100,Math.min(h-43,innerHeight-railTop-margin))+'px';
     const ids={y:'layoutY',w:'layoutW',h:'layoutH'};
     for(const k of Object.keys(ids)) {
       const input=shadow.getElementById(ids[k]);
@@ -273,8 +326,13 @@
       input.value=String(k==='y'?Math.round(y/innerHeight*100):layout[k]);
       const output=shadow.getElementById('val'+k.toUpperCase());
       output.textContent=k==='y'?input.value+'%':layout[k]+'px';
-      output.title=k==='h'&&h<layout.h?`设定 ${layout.h}px；当前视口显示 ${Math.round(h)}px，底部预留 5%`:'';
+      output.title=k==='h'&&h<layout.h?'设定 '+layout.h+'px；当前视口显示 '+Math.round(h)+'px，底部预留 5%':'';
     }
+    shadow.getElementById('layoutRightMode').value=layout.rightMode;
+    shadow.getElementById('valRight').textContent=right+'px';
+    shadow.getElementById('layoutRightManual').hidden=layout.rightMode!=='manual';
+    shadow.getElementById('layoutRightGap').value=String(layout.rightGap);
+    shadow.getElementById('valRightGap').textContent=layout.rightGap+'px';
   }
 
   function pinPanelOpen() {

@@ -6,13 +6,13 @@
     * { box-sizing:border-box; }
     button,input { font:inherit; }
     button { cursor:pointer; }
-    #launcher { position:fixed;right:0;top:5%;z-index:2147483200;
+    #launcher { position:fixed;right:var(--tn-right-inset,18px);top:5%;z-index:2147483200;
       display:flex;align-items:center;justify-content:center;width:33px;height:33px;
       color:var(--tn-text);background:var(--tn-bg);border:1px solid var(--tn-border);
       border-radius:11px;box-shadow:0 3px 16px rgba(0,0,0,.11); }
     #launcher:hover,#launcher:focus-visible { background:var(--tn-hover);outline:2px solid transparent; }
     #launcher svg { width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round; }
-    #rail { position:fixed;right:0;top:calc(5% + 43px);width:33px;
+    #rail { position:fixed;right:var(--tn-right-inset,18px);top:calc(5% + 43px);width:33px;
       height:min(64vh,600px);min-height:140px;z-index:2147483200;
       background:var(--tn-bg);border:1px solid var(--tn-border);border-radius:15px;
       padding:12px 4px;box-shadow:0 3px 16px rgba(0,0,0,.11); }
@@ -24,15 +24,15 @@
     #marker { position:absolute;left:50%;height:5px;width:21px;border-radius:4px;
       background:var(--tn-accent);transform:translate(-50%,-50%);pointer-events:none;
       box-shadow:0 0 0 2px var(--tn-bg); }
-    #preview { position:fixed;right:51px;max-width:290px;width:max-content;padding:8px 11px;
+    #preview { position:fixed;right:calc(var(--tn-right-inset,18px) + 51px);max-width:290px;width:max-content;padding:8px 11px;
       background:var(--tn-bg);color:var(--tn-text);border:1px solid var(--tn-border);
       box-shadow:0 5px 22px rgba(0,0,0,.16);border-radius:9px;z-index:2147483201;
       pointer-events:none;display:none;white-space:normal;overflow-wrap:anywhere; }
-    #panel { position:fixed;right:0;left:auto;top:5%;width:min(360px,calc(100vw - 8px));
+    #panel { position:fixed;right:var(--tn-right-inset,18px);left:auto;top:5%;width:min(360px,calc(100vw - 8px));
       height:min(90vh,950px);min-height:240px;z-index:2147483202;display:none;
       background:var(--tn-bg);border:1px solid var(--tn-border);border-radius:15px;
       box-shadow:0 14px 40px rgba(0,0,0,.4);overflow:hidden;flex-direction:column;resize:none;
-      min-width:285px;max-width:calc(100vw - 8px);max-height:calc(100vh - 16px); }
+      min-width:285px;max-width:calc(100vw - var(--tn-right-inset,18px) - 8px);max-height:calc(100vh - 16px); }
     #panel.open { display:flex; }
     #resizeHandle { position:absolute;bottom:0;left:0;width:27px;height:27px;z-index:20;border:0;background:transparent;cursor:nesw-resize;touch-action:none; }
     #resizeHandle::after {content:"";position:absolute;left:5px;bottom:5px;width:12px;height:12px;border-left:2px solid #9daabd;border-bottom:2px solid #9daabd;pointer-events:none;opacity:.9;}
@@ -47,6 +47,7 @@
     .settings.open {display:grid;}
     .settings label {display:grid;grid-template-columns:55px 1fr 45px;align-items:center;gap:8px;font-size:11px;color:var(--tn-muted)}
     .settings input {width:100%;accent-color:var(--tn-accent)}
+    .settings #layoutRightMode {min-width:0;width:100%;padding:3px 4px;border:1px solid var(--tn-border);border-radius:5px;background:var(--tn-bg);color:var(--tn-text);font:inherit;}
     .settings output {text-align:right;font-variant-numeric:tabular-nums}
     .setting-actions { display:flex;justify-content:flex-end;gap:5px;flex-wrap:wrap; }
     .setting-actions button {background:var(--tn-hover);border:1px solid var(--tn-border);color:var(--tn-text);border-radius:7px;padding:5px 9px;font-size:11px}
